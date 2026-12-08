@@ -23,9 +23,12 @@ A transparent, always-on-top macOS window for browser-based AI, screen context, 
   <a href="#current-status">Status</a>
 </p>
 
-<img src="docs/images/wisp-overview.svg" alt="Illustrated preview of the Wisp floating window beside a desktop workspace" width="900" />
+<p>
+  <img src="docs/images/wisp-codex.png" alt="Real screenshot of Wisp's Codex pane" width="330" />
+  <img src="docs/images/wisp-settings.png" alt="Real screenshot of Wisp's settings panel" width="330" />
+</p>
 
-<sub>Illustrated interface preview based on the current app. The embedded web page varies by service and account.</sub>
+<sub>Captured from the running Electron UI in a clean demo session. The project path shown is a placeholder.</sub>
 
 </div>
 
@@ -51,18 +54,18 @@ You sign in directly on each service's website. Browser sessions and app setting
 ## Screenshots
 
 <p align="center">
-  <img src="docs/images/wisp-overview.svg" alt="Illustrated Wisp workspace preview" width="720" />
+  <img src="docs/images/wisp-codex.png" alt="Wisp Codex pane screenshot" width="340" />
   <br />
-  <sub>Floating workspace preview</sub>
+  <sub>Codex pane</sub>
 </p>
 
 <p align="center">
-  <img src="docs/images/wisp-settings.svg" alt="Illustrated Wisp settings panel preview" width="360" />
+  <img src="docs/images/wisp-settings.png" alt="Wisp settings screenshot" width="340" />
   <br />
-  <sub>Settings panel preview</sub>
+  <sub>Settings panel</sub>
 </p>
 
-These are vector UI previews, not captures of a signed-in session. They avoid publishing personal conversations or browser account details.
+These are captures of the actual React UI running in Electron with a clean demo profile. No signed-in conversations or API keys are included.
 
 ## Quick start
 
@@ -156,7 +159,7 @@ flowchart LR
 | `Helpers/SCKCapture.swift` | Native macOS system audio helper source |
 | `Helpers/setup-whisper-cpp.sh` | Local whisper.cpp setup |
 | `finetune/` | Experimental local training scripts and notes; generated data is excluded |
-| `docs/images/` | README artwork and interface previews |
+| `docs/images/` | README logo and app screenshots |
 
 ## Configuration and permissions
 
