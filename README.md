@@ -48,7 +48,7 @@ You sign in directly on each service's website. Browser sessions and app setting
 | Screen capture | Captures the display behind the overlay and attaches the image to the current tab or all four AI tabs. |
 | Voice | Can trigger microphone controls in the embedded AI tabs. A local whisper.cpp process can create session transcripts. |
 | Codex pane | Runs a local Codex terminal inside the window and can pass it a screenshot file. |
-| Remote controls | Serves a control page on the local network; a Cloudflare quick tunnel starts when `cloudflared` is installed. See [Network access](#network-access). |
+| Remote controls | Serves a control page on your local network only. See [Network access](#network-access). |
 | Settings | Stores opacity, default service, API key, Vision model, and prompt preferences with `electron-store`. |
 
 ## Screenshots
@@ -172,7 +172,7 @@ The Settings panel exposes the default AI service, window opacity, an OpenAI API
 
 ### Network access
 
-Browser tabs connect to their respective AI websites. The remote control server currently listens on all network interfaces without authentication. If `cloudflared` is installed, Wisp also starts a public quick tunnel automatically. Anyone who can reach either remote URL can issue control actions. Run Wisp only on a trusted network, and do not expose the tunnel unless you intend to use it. Remote access controls and authentication are open work.
+Browser tabs connect to their respective AI websites. The remote control page is served only on your local network (port 8787 by default) and has no authentication yet, so anyone on the same Wi-Fi can issue control actions. Use it only on a network you trust.
 
 ## Current status
 

@@ -1,6 +1,5 @@
 import http from 'node:http'
 import os from 'node:os'
-import { spawn, type ChildProcess } from 'node:child_process'
 import type { BrowserWindow } from 'electron'
 import type { ServiceId } from './store.js'
 
@@ -47,39 +46,6 @@ export type RemoteInfo = {
 
 let server: http.Server | null = null
 let remoteInfo: RemoteInfo | null = null
-let cloudflaredProcess: ChildProcess | null = null
-
-function startCloudflaredTunnel(win: BrowserWindow, port: number) {
-  if (cloudflaredProcess) return
-
-  const cf = spawn('cloudflared', ['tunnel', '--url', `http://localhost:${port}`], {
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
-  cloudflaredProcess = cf
-
-  const onData = (data: Buffer) => {
-    const text = data.toString()
-    // cloudflared prints the public URL to stderr in the form:
-    // https://xxxx.trycloudflare.com
-    const match = text.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/i)
-    if (match) {
-      const tunnelUrl = match[0]
-      if (remoteInfo && !remoteInfo.urls.includes(tunnelUrl)) {
-        remoteInfo.urls.unshift(tunnelUrl)  // put tunnel URL first
-        win.webContents.send('remote-status', remoteInfo)
-      }
-    }
-  }
-
-  cf.stdout?.on('data', onData)
-  cf.stderr?.on('data', onData)
-  cf.on('exit', () => { cloudflaredProcess = null })
-}
-
-export function stopCloudflaredTunnel() {
-  cloudflaredProcess?.kill()
-  cloudflaredProcess = null
-}
 
 export function startRemoteServer(win: BrowserWindow, controller: RemoteController): RemoteInfo {
   if (remoteInfo) return remoteInfo
@@ -111,7 +77,6 @@ export function startRemoteServer(win: BrowserWindow, controller: RemoteControll
       server = s
       remoteInfo = { enabled: true, port, urls: getLanUrls(port) }
       win.webContents.send('remote-status', remoteInfo)
-      startCloudflaredTunnel(win, port)
     })
 
     // Restart automatically if the server closes unexpectedly (not via stopRemoteServer)
@@ -132,7 +97,6 @@ export function startRemoteServer(win: BrowserWindow, controller: RemoteControll
 }
 
 export function stopRemoteServer() {
-  stopCloudflaredTunnel()
   server?.close()
   server = null
   remoteInfo = null

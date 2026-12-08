@@ -102,21 +102,16 @@ export function Settings({ settings, onUpdate, onClose }: Props) {
         </div>
 
         <div className="rounded-md border border-sky-400/25 bg-sky-400/10 p-2 text-[11px] leading-5 text-white/70">
-          <div className="mb-1 font-semibold text-sky-200">Remote — open on any device</div>
+          <div className="mb-1 font-semibold text-sky-200">Remote — open on a device on the same network</div>
           {remote?.urls?.length ? (
-            remote.urls.map((url, i) => {
-              const isTunnel = url.includes('trycloudflare.com')
-              const isFirst = i === 0
-              return (
-                <div key={url} className={`break-all ${isTunnel ? 'text-emerald-300 font-semibold' : 'text-white/80'}`}>
-                  {isTunnel ? '🌐 ' : isFirst ? '★ ' : '  '}
-                  {url}
-                  {isTunnel ? ' ← use this' : ''}
-                </div>
-              )
-            })
+            remote.urls.map((url, i) => (
+              <div key={url} className="break-all text-white/80">
+                {i === 0 ? '★ ' : '  '}
+                {url}
+              </div>
+            ))
           ) : (
-            <div className="text-white/50">Starting tunnel…</div>
+            <div className="text-white/50">Starting server…</div>
           )}
           {remote?.error ? <div className="mt-1 text-red-300">{remote.error}</div> : null}
         </div>
