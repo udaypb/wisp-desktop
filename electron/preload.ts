@@ -1,0 +1,70 @@
+import { contextBridge, ipcRenderer } from 'electron'
+import type { WispSettings, ServiceId } from './store.js'
+import type { AudioSource } from './transcription.js'
+import type { ScreenshotPreview } from './screenshot.js'
+
+type EventName =
+  | 'queue-updated'
+  | 'analysis-result'
+  | 'transcript'
+  | 'transcript-update'
+  | 'click-through-changed'
+  | 'trigger-take-screenshot'
+  | 'trigger-take-screenshot-current'
+  | 'delete-last-screenshot'
+  | 'trigger-process-screenshots'
+  | 'toggle-mic'
+  | 'toggle-mic-current'
+  | 'toggle-system-audio'
+  | 'reset-wisp-state'
+  | 'open-settings'
+  | 'opacity-changed'
+  | 'remote-status'
+  | 'remote-service-changed'
+  | 'remote-open-codex'
+  | 'system-audio-changed'
+  | 'codex:chunk'
+  | 'codex:exit'
+  | 'codex:scroll'
+
+const api = {
+  getSettings: () => ipcRenderer.invoke('settings:get') as Promise<WispSettings>,
+  updateSettings: (settings: Partial<WispSettings>) => ipcRenderer.invoke('settings:update', settings) as Promise<WispSettings>,
+  openService: (service: ServiceId) => ipcRenderer.invoke('browser:open-service', service) as Promise<void>,
+  openLocalhost: (url: string) => ipcRenderer.invoke('browser:open-localhost', url) as Promise<void>,
+  setBrowserVisible: (visible: boolean) => ipcRenderer.invoke('browser:set-visible', visible) as Promise<void>,
+  setSplitMode: (enabled: boolean) => ipcRenderer.invoke('browser:set-split', enabled) as Promise<void>,
+  injectToBrowser: (text: string) => ipcRenderer.invoke('browser:inject', text) as Promise<boolean>,
+  injectToAiServices: (text: string) => ipcRenderer.invoke('browser:inject-ai-services', text) as Promise<Record<ServiceId, boolean>>,
+  clickMicInBrowsers: (services?: ServiceId[], starting?: boolean) => ipcRenderer.invoke('browser:click-mic', services, starting) as Promise<Partial<Record<ServiceId, boolean>>>,
+  takeScreenshot: () => ipcRenderer.invoke('screenshot:take') as Promise<{ ok: boolean }>,
+  takeScreenshotCurrent: () => ipcRenderer.invoke('screenshot:take-current') as Promise<{ ok: boolean }>,
+  deleteScreenshot: (id: string) => ipcRenderer.invoke('screenshot:delete', id) as Promise<void>,
+  deleteLastScreenshot: () => ipcRenderer.invoke('screenshot:delete-last') as Promise<void>,
+  processScreenshots: () => ipcRenderer.invoke('screenshot:process') as Promise<{ analysis?: string; error?: string }>,
+  sendAudioChunk: (source: AudioSource, chunk: ArrayBuffer) => ipcRenderer.invoke('audio:chunk', source, chunk) as Promise<void>,
+  getSystemAudioStatus: () => ipcRenderer.invoke('system-audio:status'),
+  startSystemAudio: () => ipcRenderer.invoke('system-audio:start') as Promise<{ ok: boolean; message: string }>,
+  stopSystemAudio: () => ipcRenderer.invoke('system-audio:stop') as Promise<{ ok: boolean; message: string }>,
+  startCodex: (options: { cwd: string; cols?: number; rows?: number }) => ipcRenderer.invoke('codex:start', options) as Promise<{ ok: boolean; cwd?: string; codexPath?: string; error?: string }>,
+  writeCodex: (data: string) => ipcRenderer.invoke('codex:write', data) as Promise<{ ok: boolean; error?: string }>,
+  resizeCodex: (cols: number, rows: number) => ipcRenderer.invoke('codex:resize', cols, rows) as Promise<{ ok: boolean; error?: string }>,
+  stopCodex: () => ipcRenderer.invoke('codex:stop') as Promise<{ ok: boolean }>,
+  setCodexActive: (active: boolean) => ipcRenderer.invoke('codex:set-active', active) as Promise<void>,
+  transcribeCodex: (starting: boolean) => ipcRenderer.invoke('codex:transcribe-toggle', starting) as Promise<{ ok: boolean; text?: string; error?: string; sent?: boolean; sendError?: string }>,
+  screenshotCodex: () => ipcRenderer.invoke('codex:screenshot') as Promise<{ ok: boolean; error?: string; filePath?: string }>,
+  getRemoteInfo: () => ipcRenderer.invoke('remote:info') as Promise<{ enabled: boolean; port: number; urls: string[] }>,
+  setClickThrough: (enabled: boolean) => ipcRenderer.invoke('window:set-click-through', enabled) as Promise<void>,
+  setOpacity: (value: number) => ipcRenderer.invoke('window:set-opacity', value) as Promise<void>,
+  on: (event: EventName, callback: (...args: unknown[]) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, ...args: unknown[]) => callback(...args)
+    ipcRenderer.on(event, listener)
+    return () => {
+      ipcRenderer.off(event, listener)
+    }
+  },
+}
+
+contextBridge.exposeInMainWorld('wisp', api)
+
+export type WispApi = typeof api

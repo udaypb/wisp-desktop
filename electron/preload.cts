@@ -1,0 +1,40 @@
+import { contextBridge, ipcRenderer } from 'electron'
+
+const api = {
+  getSettings: () => ipcRenderer.invoke('settings:get'),
+  updateSettings: (settings: unknown) => ipcRenderer.invoke('settings:update', settings),
+  openService: (service: string) => ipcRenderer.invoke('browser:open-service', service),
+  setBrowserVisible: (visible: boolean) => ipcRenderer.invoke('browser:set-visible', visible),
+  setSplitMode: (enabled: boolean) => ipcRenderer.invoke('browser:set-split', enabled),
+  injectToBrowser: (text: string) => ipcRenderer.invoke('browser:inject', text),
+  injectToAiServices: (text: string) => ipcRenderer.invoke('browser:inject-ai-services', text),
+  clickMicInBrowsers: (services?: string[], starting?: boolean) => ipcRenderer.invoke('browser:click-mic', services, starting),
+  takeScreenshot: () => ipcRenderer.invoke('screenshot:take'),
+  takeScreenshotCurrent: () => ipcRenderer.invoke('screenshot:take-current'),
+  deleteScreenshot: (id: string) => ipcRenderer.invoke('screenshot:delete', id),
+  deleteLastScreenshot: () => ipcRenderer.invoke('screenshot:delete-last'),
+  processScreenshots: () => ipcRenderer.invoke('screenshot:process'),
+  sendAudioChunk: (source: string, chunk: ArrayBuffer) => ipcRenderer.invoke('audio:chunk', source, chunk),
+  getSystemAudioStatus: () => ipcRenderer.invoke('system-audio:status'),
+  startSystemAudio: () => ipcRenderer.invoke('system-audio:start'),
+  stopSystemAudio: () => ipcRenderer.invoke('system-audio:stop'),
+  startCodex: (options: { cwd: string; cols?: number; rows?: number }) => ipcRenderer.invoke('codex:start', options),
+  writeCodex: (data: string) => ipcRenderer.invoke('codex:write', data),
+  resizeCodex: (cols: number, rows: number) => ipcRenderer.invoke('codex:resize', cols, rows),
+  stopCodex: () => ipcRenderer.invoke('codex:stop'),
+  setCodexActive: (active: boolean) => ipcRenderer.invoke('codex:set-active', active),
+  transcribeCodex: (starting: boolean) => ipcRenderer.invoke('codex:transcribe-toggle', starting),
+  screenshotCodex: () => ipcRenderer.invoke('codex:screenshot'),
+  getRemoteInfo: () => ipcRenderer.invoke('remote:info'),
+  setClickThrough: (enabled: boolean) => ipcRenderer.invoke('window:set-click-through', enabled),
+  setOpacity: (value: number) => ipcRenderer.invoke('window:set-opacity', value),
+  on: (event: string, callback: (...args: unknown[]) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, ...args: unknown[]) => callback(...args)
+    ipcRenderer.on(event, listener)
+    return () => {
+      ipcRenderer.off(event, listener)
+    }
+  },
+}
+
+contextBridge.exposeInMainWorld('wisp', api)

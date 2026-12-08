@@ -1,0 +1,22 @@
+.DS_Store
+.claude/
+node_modules/
+dist/
+dist-electron/
+release/
+*.log
+.env
+.env.*
+!.env.example
+
+# Generated native helper and downloaded local transcription engine.
+Helpers/SCKCapture
+Helpers/whisper.cpp/
+
+# Local training data, archives, checkpoints, and Python environments.
+finetune/data/
+finetune/dataset.zip
+finetune/models/
+finetune/.venv/
+finetune/__pycache__/
+finetune/*.log
