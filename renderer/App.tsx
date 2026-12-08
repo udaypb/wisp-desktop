@@ -15,7 +15,7 @@ export default function App() {
   if (!window.wisp) {
     return (
       <div className="grid h-full place-items-center bg-red-950 p-4 text-center text-sm text-white">
-        Ghost preload API is unavailable. Restart Electron with npm run dev.
+        Wisp preload API is unavailable. Restart Electron with npm run dev.
       </div>
     )
   }
@@ -162,7 +162,7 @@ export default function App() {
           <CameraOff size={14} className={shotCurrentPending ? 'animate-pulse' : ''} />
         </button>
         <button
-          title="Screenshot → send to all tabs (Cmd+Shift+H)"
+          title="Screenshot → send to all tabs (Option+Cmd+H)"
           onClick={takeScreenshot}
           disabled={shotPending}
           className="no-drag grid h-7 w-7 place-items-center rounded-md bg-white/10 text-white/75 hover:bg-white/20 disabled:opacity-40"

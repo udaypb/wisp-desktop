@@ -98,7 +98,7 @@ export function Settings({ settings, onUpdate, onClose }: Props) {
         </label>
 
         <div className="rounded-md border border-white/10 bg-white/5 p-2 text-[11px] leading-5 text-white/55">
-          System audio uses native ScreenCaptureKit. Build the helper with npm run build:sck before using Cmd+Shift+S.
+          System audio helper uses native ScreenCaptureKit. Build it with npm run build:sck; app controls for system audio are still in progress.
         </div>
 
         <div className="rounded-md border border-sky-400/25 bg-sky-400/10 p-2 text-[11px] leading-5 text-white/70">
@@ -122,7 +122,7 @@ export function Settings({ settings, onUpdate, onClose }: Props) {
         </div>
 
         <div className="rounded-md border border-white/10 bg-white/5 p-2 text-[11px] leading-5 text-white/55">
-          Cmd+Shift+H screenshot, Cmd+Shift+Enter analyze, Cmd+Shift+C click-through, Cmd+Shift+G hide, Cmd+Shift+M mic, Cmd+Shift+S system, Cmd+[ / Cmd+] opacity.
+          Option+Cmd+H screenshot to all tabs, Option+Cmd+J to current tab, Option+Cmd+C click-through, Option+Cmd+S hide, Option+Cmd+M mic, Option+Cmd+R reset, Option+Cmd+[ / Option+Cmd+] opacity.
         </div>
       </div>
     </div>
