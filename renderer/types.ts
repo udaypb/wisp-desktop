@@ -1,4 +1,10 @@
-export type ServiceId = 'chatgpt' | 'claude' | 'gemini' | 'perplexity' | 'localhost'
+export type ServiceId = 'chatgpt' | 'claude' | 'gemini' | 'perplexity' | 'localhost' | (string & {})
+
+export type CustomProvider = {
+  id: string
+  label: string
+  url: string
+}
 
 export type Settings = {
   apiKey: string
@@ -8,6 +14,8 @@ export type Settings = {
   visionModel: 'gpt-4o' | 'gpt-4o-mini'
   customVisionPrompt: string
   autoSendToBrowser: boolean
+  customProviders?: CustomProvider[]
+  splitProviders?: ServiceId[]
 }
 
 export type ScreenshotPreview = {

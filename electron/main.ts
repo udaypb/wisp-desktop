@@ -1,16 +1,21 @@
-import { app, BrowserWindow, globalShortcut, ipcMain } from 'electron'
+import { app, BrowserWindow, globalShortcut, ipcMain, shell } from 'electron'
 import path from 'node:path'
 import fs from 'node:fs'
-import { attachBrowser, attachScreenshotsToServices, clickMicInBrowsers, injectTextToAllTabs, injectToBrowser, injectToServices, openLocalhostTab, quickTranscribeInBrowsers, sendPromptWithScreenshotsToServices, sendTextToServices, resizeBrowser, setSplitMode, scrollActiveBrowser, scrollActiveBrowserByDelta, stopServices, transcribeWithClaudeForCodex } from './browserView.js'
+import { attachBrowser, attachScreenshotsToServices, clickMicInBrowsers, injectTextToAllTabs, injectToBrowser, injectToServices, openLocalhostTab, quickTranscribeInBrowsers, removeBrowserView, resetBrowserViews, sendPromptWithScreenshotsToServices, sendTextToServices, resizeBrowser, setSplitMode, scrollActiveBrowser, scrollActiveBrowserByDelta, stopServices, transcribeWithClaudeForCodex } from './browserView.js'
 import { startRemoteServer, getRemoteInfo, type RemoteAction } from './remoteServer.js'
 import { registerShortcuts } from './shortcuts.js'
 import { isCodexTerminalRunning, pasteToCodexTerminal, resizeCodexTerminal, sendPromptToCodexTerminal, startCodexTerminal, stopCodexTerminal, writeCodexTerminal } from './codexCli.js'
 import { captureScreen, deleteShotFile } from './screenshot.js'
 import { store, type WispSettings, type ServiceId } from './store.js'
-import { createFloatingWindow } from './windowManager.js'
+import { createFloatingWindow, createLauncherWindow } from './windowManager.js'
+import { closeInsyncWindow, getInsyncStatus, launchInsyncWindow, stopInsyncServer, type InsyncMode } from './insyncApp.js'
+import { getInsyncBackendStatus, setInsyncBackendStatusListener, startInsyncBackend, stopInsyncBackend } from './insyncBackend.js'
 import { flushLocalTranscript, getLocalTranscript, getLocalTranscriptionStatus, getRawTranscriptFile, initLocalTranscription, resetLocalTranscript, setTranscriptUpdateCallback, startLocalTranscription, stopLocalTranscription } from './localTranscription.js'
 
+let launcherWindow: BrowserWindow | null = null
 let mainWindow: BrowserWindow | null = null
+let ipcWired = false
+let remoteStarted = false
 let clickThrough = false
 let shotBusy = false
 let codexPaneActive = false
@@ -20,47 +25,147 @@ let transcribeScreenshotShotPath: string | null = null
 
 const isDev = !app.isPackaged
 
-async function createApp() {
-  mainWindow = createFloatingWindow()
-  mainWindow.webContents.setAudioMuted(true)
-  mainWindow.webContents.on('console-message', (_event, level, message, line, sourceId) => {
+function isWispRunning(): boolean {
+  return Boolean(mainWindow && !mainWindow.isDestroyed())
+}
+
+function notifyLauncherWispStatus() {
+  if (launcherWindow && !launcherWindow.isDestroyed()) {
+    launcherWindow.webContents.send('wisp-status-changed', { running: isWispRunning() })
+  }
+}
+
+function notifyLauncherInsyncStatus(status = getInsyncStatus()) {
+  if (launcherWindow && !launcherWindow.isDestroyed()) {
+    launcherWindow.webContents.send('insync-status-changed', status)
+  }
+}
+
+async function loadWindowView(win: BrowserWindow, view: 'launcher' | 'wisp') {
+  if (isDev) {
+    await win.loadURL(`http://127.0.0.1:5173/?view=${view}`)
+  } else {
+    await win.loadFile(path.join(app.getAppPath(), 'dist', 'index.html'), { query: { view } })
+  }
+}
+
+async function createLauncher() {
+  if (launcherWindow && !launcherWindow.isDestroyed()) {
+    launcherWindow.show()
+    launcherWindow.focus()
+    return
+  }
+
+  if (!ipcWired) {
+    wireIpc()
+    ipcWired = true
+  }
+
+  launcherWindow = createLauncherWindow()
+  setInsyncBackendStatusListener((status) => {
+    if (launcherWindow && !launcherWindow.isDestroyed()) {
+      launcherWindow.webContents.send('insync-backend-changed', status)
+    }
+  })
+  launcherWindow.on('closed', () => {
+    launcherWindow = null
+  })
+  await loadWindowView(launcherWindow, 'launcher')
+}
+
+async function launchWisp(): Promise<{ running: boolean }> {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.show()
+    mainWindow.focus()
+    notifyLauncherWispStatus()
+    return { running: true }
+  }
+
+  if (!ipcWired) {
+    wireIpc()
+    ipcWired = true
+  }
+
+  const win = createFloatingWindow()
+  mainWindow = win
+  win.webContents.setAudioMuted(true)
+  win.webContents.on('console-message', (_event, level, message, line, sourceId) => {
     console.log(`[renderer:${level}] ${message} (${sourceId}:${line})`)
   })
-  mainWindow.webContents.on('render-process-gone', (_event, details) => {
+  win.webContents.on('render-process-gone', (_event, details) => {
     console.error('Renderer process gone:', details)
   })
-  mainWindow.webContents.on('did-fail-load', (_event, code, description, url) => {
+  win.webContents.on('did-fail-load', (_event, code, description, url) => {
     console.error(`Renderer failed to load ${url}: ${code} ${description}`)
   })
-  wireIpc(mainWindow)
 
-  mainWindow.on('resize', () => resizeBrowser(mainWindow!))
+  win.on('resize', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) resizeBrowser(mainWindow)
+  })
 
-  if (isDev) {
-    await mainWindow.loadURL('http://127.0.0.1:5173')
-  } else {
-    await mainWindow.loadFile(path.join(app.getAppPath(), 'dist', 'index.html'))
-  }
+  win.on('closed', () => {
+    globalShortcut.unregisterAll()
+    stopCodexTerminal()
+    resetBrowserViews()
+    if (mainWindow === win) mainWindow = null
+    notifyLauncherWispStatus()
+  })
+
+  await loadWindowView(win, 'wisp')
 
   const defaultService = normalizeService(store.get('defaultService'))
   if (defaultService !== store.get('defaultService')) store.set('defaultService', defaultService)
-  attachBrowser(mainWindow, defaultService)
+  attachBrowser(win, defaultService)
   initLocalTranscription()
-  setTranscriptUpdateCallback((text) => mainWindow?.webContents.send('transcript-update', text))
-  registerShortcuts(mainWindow)
-  startRemoteServer(mainWindow, createRemoteController(mainWindow))
+  setTranscriptUpdateCallback((text) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('transcript-update', text)
+    }
+  })
+  registerShortcuts(win)
+  if (!remoteStarted) {
+    remoteStarted = true
+    startRemoteServer(win, createRemoteController(win))
+  }
+
+  notifyLauncherWispStatus()
+  return { running: true }
 }
 
-function wireIpc(win: BrowserWindow) {
+function wireIpc() {
+  ipcMain.handle('launcher:launch-wisp', () => launchWisp())
+  ipcMain.handle('launcher:close-wisp', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.close()
+    return { running: false }
+  })
+  ipcMain.handle('launcher:wisp-status', () => ({ running: isWispRunning() }))
+  ipcMain.handle('launcher:launch-insync', (_event, mode?: InsyncMode) => {
+    return launchInsyncWindow(mode, (status) => notifyLauncherInsyncStatus(status))
+  })
+  ipcMain.handle('launcher:close-insync', () => {
+    const status = closeInsyncWindow()
+    notifyLauncherInsyncStatus(status)
+    return status
+  })
+  ipcMain.handle('launcher:insync-status', () => getInsyncStatus())
+  ipcMain.handle('insync-backend:start', () => startInsyncBackend())
+  ipcMain.handle('insync-backend:stop', () => stopInsyncBackend())
+  ipcMain.handle('insync-backend:status', () => getInsyncBackendStatus())
+  ipcMain.handle('launcher:focus', async () => {
+    await createLauncher()
+  })
+  ipcMain.handle('shell:open-external', (_event, url: string) => shell.openExternal(url))
+
   ipcMain.handle('settings:get', () => store.store)
 
   ipcMain.handle('settings:update', (_event, patch: Partial<WispSettings>) => {
     store.set(patch)
-    if (typeof patch.opacity === 'number') win.setOpacity(patch.opacity)
+    const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null
+    if (win && typeof patch.opacity === 'number') win.setOpacity(patch.opacity)
     if (patch.defaultService) {
       const service = normalizeService(patch.defaultService)
       store.set('defaultService', service)
-      attachBrowser(win, service)
+      if (win) attachBrowser(win, service)
     }
     return store.store
   })
@@ -68,41 +173,77 @@ function wireIpc(win: BrowserWindow) {
   ipcMain.handle('browser:open-service', (_event, service: ServiceId) => {
     const next = normalizeService(service)
     store.set('defaultService', next)
-    attachBrowser(win, next)
+    if (mainWindow && !mainWindow.isDestroyed()) attachBrowser(mainWindow, next)
   })
 
   ipcMain.handle('browser:open-localhost', (_event, url: string) => {
-    openLocalhostTab(win, url)
+    if (!mainWindow || mainWindow.isDestroyed()) return
+    openLocalhostTab(mainWindow, url)
     codexPaneActive = false
-    win.webContents.send('remote-service-changed', 'localhost')
+    mainWindow.webContents.send('remote-service-changed', 'localhost')
   })
 
-  ipcMain.handle('browser:set-visible', (_event, visible: boolean) => resizeBrowser(win, visible))
-  ipcMain.handle('browser:set-split', (_event, enabled: boolean) => setSplitMode(win, enabled))
+  ipcMain.handle('browser:set-visible', (_event, visible: boolean) => {
+    if (mainWindow && !mainWindow.isDestroyed()) resizeBrowser(mainWindow, visible)
+  })
+  ipcMain.handle('browser:set-split', (_event, enabled: boolean, providers?: ServiceId[]) => {
+    if (mainWindow && !mainWindow.isDestroyed()) setSplitMode(mainWindow, enabled, providers)
+  })
+  ipcMain.handle('provider:add', (_event, label: string, url: string) => {
+    const cleanLabel = label.trim().slice(0, 24) || 'Custom'
+    const normalizedUrl = /^https?:\/\//i.test(url.trim()) ? url.trim() : `https://${url.trim()}`
+    const id = `custom-${Date.now().toString(36)}`
+    const existing = store.get('customProviders') ?? []
+    const next = [...existing, { id, label: cleanLabel, url: normalizedUrl }]
+    store.set('customProviders', next)
+    store.set('defaultService', id)
+    if (mainWindow && !mainWindow.isDestroyed()) attachBrowser(mainWindow, id)
+    return store.store
+  })
+  ipcMain.handle('provider:remove', (_event, id: string) => {
+    const existing = store.get('customProviders') ?? []
+    const next = existing.filter((p) => p.id !== id)
+    store.set('customProviders', next)
+    const tabUrls = { ...(store.get('tabUrls') ?? {}) }
+    delete tabUrls[id]
+    store.set('tabUrls', tabUrls)
+    const split = (store.get('splitProviders') ?? []).filter((p) => p !== id)
+    store.set('splitProviders', split.length >= 2 ? split : ['chatgpt', 'gemini'])
+    removeBrowserView(id)
+    if (store.get('defaultService') === id) {
+      store.set('defaultService', 'chatgpt')
+      if (mainWindow && !mainWindow.isDestroyed()) attachBrowser(mainWindow, 'chatgpt')
+    } else if (mainWindow && !mainWindow.isDestroyed()) {
+      resizeBrowser(mainWindow)
+    }
+    return store.store
+  })
   ipcMain.handle('browser:inject', (_event, text: string) => injectToBrowser(text))
 
   ipcMain.handle('browser:click-mic', (_event, services?: ServiceId[], starting?: boolean) => {
-    return clickMicInBrowsers(win, services, starting)
+    if (!mainWindow || mainWindow.isDestroyed()) return {}
+    return clickMicInBrowsers(mainWindow, services, starting)
   })
 
   ipcMain.handle('window:set-click-through', (_event, enabled: boolean) => {
     clickThrough = enabled
-    win.setIgnoreMouseEvents(enabled, { forward: true })
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setIgnoreMouseEvents(enabled, { forward: true })
   })
 
   ipcMain.handle('window:set-opacity', (_event, value: number) => {
     const opacity = Math.min(1, Math.max(0.1, value))
-    win.setOpacity(opacity)
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setOpacity(opacity)
     store.set('opacity', opacity)
   })
 
   // Take screenshot → paste into all 4 service tabs
-  ipcMain.handle('screenshot:take', () => takeAndSend(win))
+  ipcMain.handle('screenshot:take', () => mainWindow && !mainWindow.isDestroyed() ? takeAndSend(mainWindow) : { ok: false })
   // Take screenshot → paste into current active tab only
-  ipcMain.handle('screenshot:take-current', () => takeAndSendCurrent(win))
+  ipcMain.handle('screenshot:take-current', () => mainWindow && !mainWindow.isDestroyed() ? takeAndSendCurrent(mainWindow) : { ok: false })
 
   ipcMain.handle('codex:start', (_event, options: { cwd: string; cols?: number; rows?: number }) => {
-    return startCodexTerminal(win, options)
+    if (!mainWindow || mainWindow.isDestroyed()) return { ok: false, error: 'Wisp window not open' }
+    return startCodexTerminal(mainWindow, options)
   })
   ipcMain.handle('codex:write', (_event, data: string) => writeCodexTerminal(data))
   ipcMain.handle('codex:resize', (_event, cols: number, rows: number) => resizeCodexTerminal(cols, rows))
@@ -110,8 +251,8 @@ function wireIpc(win: BrowserWindow) {
   ipcMain.handle('codex:set-active', (_event, active: boolean) => {
     codexPaneActive = active
   })
-  ipcMain.handle('codex:transcribe-toggle', (_event, starting: boolean) => transcribeForCodex(win, starting))
-  ipcMain.handle('codex:screenshot', () => takeAndSendCodex(win))
+  ipcMain.handle('codex:transcribe-toggle', (_event, starting: boolean) => mainWindow && !mainWindow.isDestroyed() ? transcribeForCodex(mainWindow, starting) : { ok: false, error: 'Wisp window not open' })
+  ipcMain.handle('codex:screenshot', () => mainWindow && !mainWindow.isDestroyed() ? takeAndSendCodex(mainWindow) : { ok: false, error: 'Wisp window not open' })
 
   ipcMain.handle('remote:info', () => getRemoteInfo())
 }
@@ -122,7 +263,9 @@ const ALL_SERVICES: Array<'chatgpt' | 'claude' | 'gemini' | 'perplexity'> = ['ch
 const BROWSER_SERVICES = new Set<ServiceId>([...ALL_SERVICES, 'localhost'])
 
 function normalizeService(service: ServiceId): ServiceId {
-  return BROWSER_SERVICES.has(service) ? service : 'chatgpt'
+  if (BROWSER_SERVICES.has(service)) return service
+  const custom = store.get('customProviders')?.some((p) => p.id === service)
+  return custom ? service : 'chatgpt'
 }
 
 function readSkillFile(): string {
@@ -593,10 +736,10 @@ app.commandLine.appendSwitch('disable-renderer-backgrounding')
 app.commandLine.appendSwitch('disable-background-timer-throttling')
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
 
-app.whenReady().then(createApp)
+app.whenReady().then(createLauncher)
 
 app.on('activate', () => {
-  if (BrowserWindow.getAllWindows().length === 0) void createApp()
+  if (BrowserWindow.getAllWindows().length === 0) void createLauncher()
 })
 
 app.on('window-all-closed', () => {
@@ -608,4 +751,6 @@ app.on('window-all-closed', () => {
 app.on('before-quit', () => {
   globalShortcut.unregisterAll()
   stopCodexTerminal()
+  stopInsyncBackend()
+  stopInsyncServer()
 })

@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { WispSettings, ServiceId } from './store.js'
+import type { WispSettings, ServiceId, CustomProvider } from './store.js'
 import type { AudioSource } from './transcription.js'
 import type { ScreenshotPreview } from './screenshot.js'
 
@@ -23,6 +23,9 @@ type EventName =
   | 'remote-service-changed'
   | 'remote-open-codex'
   | 'system-audio-changed'
+  | 'wisp-status-changed'
+  | 'insync-status-changed'
+  | 'insync-backend-changed'
   | 'codex:chunk'
   | 'codex:exit'
   | 'codex:scroll'
@@ -33,7 +36,9 @@ const api = {
   openService: (service: ServiceId) => ipcRenderer.invoke('browser:open-service', service) as Promise<void>,
   openLocalhost: (url: string) => ipcRenderer.invoke('browser:open-localhost', url) as Promise<void>,
   setBrowserVisible: (visible: boolean) => ipcRenderer.invoke('browser:set-visible', visible) as Promise<void>,
-  setSplitMode: (enabled: boolean) => ipcRenderer.invoke('browser:set-split', enabled) as Promise<void>,
+  setSplitMode: (enabled: boolean, providers?: ServiceId[]) => ipcRenderer.invoke('browser:set-split', enabled, providers) as Promise<void>,
+  addCustomProvider: (label: string, url: string) => ipcRenderer.invoke('provider:add', label, url) as Promise<WispSettings>,
+  removeCustomProvider: (id: string) => ipcRenderer.invoke('provider:remove', id) as Promise<WispSettings>,
   injectToBrowser: (text: string) => ipcRenderer.invoke('browser:inject', text) as Promise<boolean>,
   injectToAiServices: (text: string) => ipcRenderer.invoke('browser:inject-ai-services', text) as Promise<Record<ServiceId, boolean>>,
   clickMicInBrowsers: (services?: ServiceId[], starting?: boolean) => ipcRenderer.invoke('browser:click-mic', services, starting) as Promise<Partial<Record<ServiceId, boolean>>>,
@@ -56,6 +61,17 @@ const api = {
   getRemoteInfo: () => ipcRenderer.invoke('remote:info') as Promise<{ enabled: boolean; port: number; urls: string[] }>,
   setClickThrough: (enabled: boolean) => ipcRenderer.invoke('window:set-click-through', enabled) as Promise<void>,
   setOpacity: (value: number) => ipcRenderer.invoke('window:set-opacity', value) as Promise<void>,
+  launchWisp: () => ipcRenderer.invoke('launcher:launch-wisp') as Promise<{ running: boolean }>,
+  closeWisp: () => ipcRenderer.invoke('launcher:close-wisp') as Promise<{ running: boolean }>,
+  getWispStatus: () => ipcRenderer.invoke('launcher:wisp-status') as Promise<{ running: boolean }>,
+  launchInsync: (mode?: 'bundled' | 'live') => ipcRenderer.invoke('launcher:launch-insync', mode) as Promise<{ running: boolean; mode: 'bundled' | 'live' }>,
+  closeInsync: () => ipcRenderer.invoke('launcher:close-insync') as Promise<{ running: boolean; mode: 'bundled' | 'live' }>,
+  getInsyncStatus: () => ipcRenderer.invoke('launcher:insync-status') as Promise<{ running: boolean; mode: 'bundled' | 'live' }>,
+  startInsyncBackend: () => ipcRenderer.invoke('insync-backend:start') as Promise<import('./insyncBackend.js').InsyncBackendStatus>,
+  stopInsyncBackend: () => ipcRenderer.invoke('insync-backend:stop') as Promise<import('./insyncBackend.js').InsyncBackendStatus>,
+  getInsyncBackendStatus: () => ipcRenderer.invoke('insync-backend:status') as Promise<import('./insyncBackend.js').InsyncBackendStatus>,
+  focusLauncher: () => ipcRenderer.invoke('launcher:focus') as Promise<void>,
+  openExternal: (url: string) => ipcRenderer.invoke('shell:open-external', url) as Promise<void>,
   on: (event: EventName, callback: (...args: unknown[]) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, ...args: unknown[]) => callback(...args)
     ipcRenderer.on(event, listener)

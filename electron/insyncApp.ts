@@ -1,0 +1,187 @@
+import http from 'node:http'
+import fs from 'node:fs'
+import path from 'node:path'
+import { app, BrowserWindow, shell } from 'electron'
+import { startInsyncBackend } from './insyncBackend.js'
+
+export type InsyncMode = 'bundled' | 'live'
+
+const MIME_TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.txt': 'text/plain; charset=utf-8',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.wasm': 'application/wasm',
+}
+
+let server: http.Server | null = null
+let serverPort: number | null = null
+let insyncWindow: BrowserWindow | null = null
+let currentMode: InsyncMode = 'bundled'
+
+function resolveInsyncDir(): string {
+  if (app.isPackaged) {
+    return path.join(process.resourcesPath, 'insync-app')
+  }
+  return path.join(app.getAppPath(), 'insync-app')
+}
+
+function resolveFilePath(rootDir: string, urlPath: string): string | null {
+  const cleanPath = decodeURIComponent(urlPath.split('?')[0] || '/')
+  const normalized = path.posix.normalize(cleanPath)
+  const rel = normalized.replace(/^\/+/, '')
+  const candidate = path.join(rootDir, rel)
+
+  if (!candidate.startsWith(rootDir)) return null
+
+  if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+    return candidate
+  }
+
+  const indexCandidate = path.join(candidate, 'index.html')
+  if (fs.existsSync(indexCandidate) && fs.statSync(indexCandidate).isFile()) {
+    return indexCandidate
+  }
+
+  const htmlCandidate = `${candidate}.html`
+  if (fs.existsSync(htmlCandidate) && fs.statSync(htmlCandidate).isFile()) {
+    return htmlCandidate
+  }
+
+  const fallback404 = path.join(rootDir, '404.html')
+  if (fs.existsSync(fallback404)) return fallback404
+  const rootIndex = path.join(rootDir, 'index.html')
+  return fs.existsSync(rootIndex) ? rootIndex : null
+}
+
+async function ensureStaticServer(): Promise<number> {
+  if (server && serverPort !== null) return serverPort
+
+  const rootDir = resolveInsyncDir()
+  if (!fs.existsSync(rootDir)) {
+    throw new Error(`Bundled InSync directory not found at ${rootDir}`)
+  }
+
+  server = http.createServer((req, res) => {
+    const filePath = resolveFilePath(rootDir, req.url || '/')
+    if (!filePath) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' })
+      res.end('Not found')
+      return
+    }
+    const ext = path.extname(filePath).toLowerCase()
+    const contentType = MIME_TYPES[ext] || 'application/octet-stream'
+    res.writeHead(200, { 'Content-Type': contentType })
+    fs.createReadStream(filePath).pipe(res)
+  })
+
+  await new Promise<void>((resolve, reject) => {
+    server!.once('error', reject)
+    server!.listen(0, '127.0.0.1', () => {
+      const addr = server!.address()
+      if (addr && typeof addr !== 'string') {
+        serverPort = addr.port
+      }
+      resolve()
+    })
+  })
+
+  if (serverPort === null) throw new Error('Failed to bind local InSync server port')
+  return serverPort
+}
+
+export function isInsyncRunning(): boolean {
+  return Boolean(insyncWindow && !insyncWindow.isDestroyed())
+}
+
+export function getInsyncStatus(): { running: boolean; mode: InsyncMode } {
+  return { running: isInsyncRunning(), mode: currentMode }
+}
+
+export async function launchInsyncWindow(
+  mode?: InsyncMode,
+  onStatusChange?: (status: { running: boolean; mode: InsyncMode }) => void,
+): Promise<{ running: boolean; mode: InsyncMode }> {
+  if (mode) currentMode = mode
+
+  let targetUrl: string
+  if (currentMode === 'live') {
+    targetUrl = 'https://app.insyncdocs.com'
+  } else {
+    const webPort = await ensureStaticServer()
+    await startInsyncBackend(webPort)
+    targetUrl = `http://127.0.0.1:${webPort}/`
+  }
+
+  if (insyncWindow && !insyncWindow.isDestroyed()) {
+    if (mode) {
+      await insyncWindow.loadURL(targetUrl)
+    }
+    insyncWindow.show()
+    insyncWindow.focus()
+    const status = getInsyncStatus()
+    onStatusChange?.(status)
+    return status
+  }
+
+  const win = new BrowserWindow({
+    width: 1280,
+    height: 820,
+    minWidth: 960,
+    minHeight: 640,
+    center: true,
+    title: 'InSync — Collaborative Document Space',
+    backgroundColor: '#09090b',
+    webPreferences: {
+      partition: 'persist:insync-desktop',
+      nodeIntegration: false,
+      contextIsolation: true,
+    },
+  })
+
+  insyncWindow = win
+
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    // Allow auth popups inside Electron; open external docs/repos in system browser.
+    if (url.includes('auth0.com') || url.includes('insyncdocs.com') || url.startsWith('http://127.0.0.1')) {
+      return { action: 'allow' }
+    }
+    void shell.openExternal(url)
+    return { action: 'deny' }
+  })
+
+  win.on('closed', () => {
+    if (insyncWindow === win) insyncWindow = null
+    onStatusChange?.(getInsyncStatus())
+  })
+
+  await win.loadURL(targetUrl)
+  const status = getInsyncStatus()
+  onStatusChange?.(status)
+  return status
+}
+
+export function closeInsyncWindow(): { running: boolean; mode: InsyncMode } {
+  if (insyncWindow && !insyncWindow.isDestroyed()) {
+    insyncWindow.close()
+  }
+  return getInsyncStatus()
+}
+
+export function stopInsyncServer() {
+  if (server) {
+    server.close()
+    server = null
+    serverPort = null
+  }
+}

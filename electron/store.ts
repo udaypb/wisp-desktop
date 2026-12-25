@@ -1,6 +1,13 @@
 import Store from 'electron-store'
 
-export type ServiceId = 'chatgpt' | 'claude' | 'gemini' | 'perplexity' | 'localhost'
+export type BuiltInServiceId = 'chatgpt' | 'claude' | 'gemini' | 'perplexity' | 'localhost'
+export type ServiceId = BuiltInServiceId | (string & {})
+
+export type CustomProvider = {
+  id: string
+  label: string
+  url: string
+}
 
 export type WispSettings = {
   apiKey: string
@@ -10,7 +17,9 @@ export type WispSettings = {
   visionModel: 'gpt-4o' | 'gpt-4o-mini'
   customVisionPrompt: string
   autoSendToBrowser: boolean
-  tabUrls: Partial<Record<ServiceId, string>>
+  tabUrls: Partial<Record<string, string>>
+  customProviders: CustomProvider[]
+  splitProviders: ServiceId[]
 }
 
 export const store = new Store<WispSettings>({
@@ -23,5 +32,7 @@ export const store = new Store<WispSettings>({
     customVisionPrompt: '',
     autoSendToBrowser: false,
     tabUrls: {},
+    customProviders: [],
+    splitProviders: ['chatgpt', 'gemini'],
   },
 })

@@ -1,14 +1,19 @@
 import fs from 'node:fs'
 import { BrowserView, BrowserWindow, clipboard, nativeImage } from 'electron'
-import { store } from './store.js'
-import type { ServiceId } from './store.js'
+import { store, type BuiltInServiceId, type ServiceId } from './store.js'
 
-export const SERVICES: Record<ServiceId, string> = {
+export const SERVICES: Record<BuiltInServiceId, string> = {
   chatgpt: 'https://chat.openai.com',
   claude: 'https://claude.ai',
   gemini: 'https://gemini.google.com',
   perplexity: 'https://perplexity.ai',
   localhost: 'about:blank',
+}
+
+function resolveServiceUrl(service: ServiceId): string {
+  if (service in SERVICES) return SERVICES[service as BuiltInServiceId]
+  const custom = store.get('customProviders')?.find((p) => p.id === service)
+  return custom?.url || 'about:blank'
 }
 
 // Open a localhost URL in the localhost tab and bring it into focus.
@@ -22,15 +27,41 @@ const browserViews = new Map<ServiceId, BrowserView>()
 let activeService: ServiceId | null = null
 let browserVisible = true
 let splitMode = false
+let splitProviders: ServiceId[] = ['chatgpt', 'gemini']
 
 
-const TOP_CHROME = 84  // drag region (h-9=36) + BrowserPane compact (h-12=48)
-const BOTTOM_HUD = 96  // ScreenshotQueue (~49) + AudioControls (~45) + borders
+const TOP_CHROME = 76  // streamlined header (38) + provider strip (38)
+const BOTTOM_HUD = 44  // streamlined audio/transcript dock (44)
 
 export function attachBrowser(win: BrowserWindow, service: ServiceId) {
   activeService = service
   ensureBrowserView(win, service)
   resizeBrowser(win, browserVisible)
+}
+
+export function resetBrowserViews() {
+  for (const view of browserViews.values()) {
+    try {
+      ;(view.webContents as unknown as { destroy?: () => void }).destroy?.()
+    } catch {
+      // ignore if already destroyed
+    }
+  }
+  browserViews.clear()
+  activeService = null
+}
+
+export function removeBrowserView(service: ServiceId) {
+  const view = browserViews.get(service)
+  if (!view) return
+  try {
+    ;(view.webContents as unknown as { destroy?: () => void }).destroy?.()
+  } catch {
+    // ignore
+  }
+  browserViews.delete(service)
+  if (activeService === service) activeService = 'chatgpt'
+  splitProviders = splitProviders.filter((id) => id !== service)
 }
 
 function ensureBrowserView(win: BrowserWindow, service: ServiceId) {
@@ -49,7 +80,7 @@ function ensureBrowserView(win: BrowserWindow, service: ServiceId) {
 
     // Restore last visited URL, fall back to service home
     const savedUrl = store.get('tabUrls')?.[service]
-    void view.webContents.loadURL(savedUrl || SERVICES[service])
+    void view.webContents.loadURL(savedUrl || resolveServiceUrl(service))
 
     // Persist URL on every navigation (full and in-page)
     const saveUrl = (url: string) => {
@@ -124,17 +155,16 @@ export function resizeBrowser(win: BrowserWindow, visible = browserVisible) {
   // selectors for injection and the mic/send buttons while a tab is hidden.
   const hiddenBounds = { x: -width, y: TOP_CHROME, width, height: h }
 
-  // Split mode renders GPT+Gemini side-by-side only when the active service is one of them.
-  // If the user switches to Claude/Perplexity while split is on, show that service full-width
-  // but keep splitMode=true so the split resumes when they switch back to GPT/Gemini.
-  const showingSplit = splitMode && visible &&
-    (activeService === 'chatgpt' || activeService === 'gemini')
+  const activeSplitList = splitProviders.length >= 2 ? splitProviders : ['chatgpt', 'gemini']
+  const showingSplit = splitMode && visible && Boolean(activeService && activeSplitList.includes(activeService))
 
   for (const [service, view] of browserViews) {
-    if (showingSplit && (service === 'chatgpt' || service === 'gemini')) {
-      const half = Math.floor(width / 2)
-      const x = service === 'chatgpt' ? 0 : half
-      const w = service === 'chatgpt' ? half : width - half
+    const splitIdx = showingSplit ? activeSplitList.indexOf(service) : -1
+    if (showingSplit && splitIdx !== -1) {
+      const count = activeSplitList.length
+      const colWidth = Math.floor(width / count)
+      const x = splitIdx * colWidth
+      const w = splitIdx === count - 1 ? width - x : colWidth
       view.setBounds({ x, y: TOP_CHROME, width: w, height: h })
       view.setAutoResize({ width: true, height: false, horizontal: false, vertical: false })
     } else {
@@ -204,11 +234,22 @@ export async function scrollActiveBrowser(direction: 'up' | 'down', amount = 400
   return scrollActiveBrowserByDelta(direction === 'down' ? amount : -amount)
 }
 
-export function setSplitMode(win: BrowserWindow, enabled: boolean) {
+export function setSplitMode(win: BrowserWindow, enabled: boolean, providers?: ServiceId[]) {
   splitMode = enabled
+  if (providers && providers.length >= 2) {
+    splitProviders = providers.slice(0, 3)
+    store.set('splitProviders', splitProviders)
+  } else if (enabled) {
+    const saved = store.get('splitProviders')
+    if (saved && saved.length >= 2) splitProviders = saved.slice(0, 3)
+  }
   if (enabled) {
-    ensureBrowserView(win, 'chatgpt')
-    ensureBrowserView(win, 'gemini')
+    for (const p of splitProviders) {
+      ensureBrowserView(win, p)
+    }
+    if (!activeService || !splitProviders.includes(activeService)) {
+      activeService = splitProviders[0]
+    }
   }
   resizeBrowser(win, browserVisible)
 }

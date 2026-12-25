@@ -10,12 +10,12 @@
     "build:sck": "swiftc -O -parse-as-library -framework ScreenCaptureKit -framework AVFoundation -framework CoreMedia -framework CoreAudio Helpers/SCKCapture.swift -o Helpers/SCKCapture",
     "setup:whisper": "bash Helpers/setup-whisper-cpp.sh",
     "build": "vite build && tsc -p tsconfig.electron.json",
-    "package-mac": "npm run build && electron-builder --mac --dmg",
+    "package-mac": "npm run build && electron-builder --mac",
     "clean": "rm -rf dist dist-electron release"
   },
   "build": {
-    "appId": "com.local.wisp-desktop",
-    "productName": "Wisp",
+    "appId": "com.local.wisp-suite",
+    "productName": "Wisp Suite",
     "files": [
       "dist/**/*",
       "dist-electron/**/*",
@@ -25,6 +25,20 @@
       {
         "from": "Helpers",
         "to": "Helpers",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "insync-app",
+        "to": "insync-app",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "insync-runtime",
+        "to": "insync-runtime",
         "filter": [
           "**/*"
         ]

@@ -5,6 +5,28 @@ import { store } from './store.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
+export function createLauncherWindow(): BrowserWindow {
+  const win = new BrowserWindow({
+    width: 1080,
+    height: 680,
+    minWidth: 900,
+    minHeight: 580,
+    center: true,
+    show: true,
+    title: 'Wisp Suite',
+    backgroundColor: '#09090b',
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    trafficLightPosition: process.platform === 'darwin' ? { x: 16, y: 17 } : undefined,
+    webPreferences: {
+      nodeIntegration: false,
+      contextIsolation: true,
+      preload: path.join(__dirname, 'preload.cjs'),
+    },
+  })
+
+  return win
+}
+
 export function createFloatingWindow(): BrowserWindow {
   const { width } = screen.getPrimaryDisplay().workAreaSize
 

@@ -13,6 +13,10 @@ release/
 Helpers/SCKCapture
 Helpers/whisper.cpp/
 
+# Generated InSync desktop bundle and local runtime binaries.
+insync-app/
+insync-runtime/
+
 # Local training data, archives, checkpoints, and Python environments.
 finetune/data/
 finetune/dataset.zip
