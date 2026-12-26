@@ -31,6 +31,68 @@ let server: http.Server | null = null
 let serverPort: number | null = null
 let insyncWindow: BrowserWindow | null = null
 let currentMode: InsyncMode = 'bundled'
+let cachedDemoToken: string | null = null
+
+async function ensureDemoSessionToken(): Promise<string | null> {
+  if (cachedDemoToken) {
+    try {
+      const ok = await new Promise<boolean>((resolve) => {
+        const req = http.request(
+          {
+            hostname: '127.0.0.1',
+            port: 4000,
+            path: '/api/auth/me',
+            method: 'GET',
+            headers: { Authorization: `Bearer ${cachedDemoToken}` },
+          },
+          (res) => {
+            res.resume()
+            resolve(res.statusCode === 200)
+          },
+        )
+        req.on('error', () => resolve(false))
+        req.end()
+      })
+      if (ok) return cachedDemoToken
+    } catch {
+      // mint a fresh token below
+    }
+    cachedDemoToken = null
+  }
+
+  try {
+    const token = await new Promise<string | null>((resolve) => {
+      const req = http.request(
+        {
+          hostname: '127.0.0.1',
+          port: 4000,
+          path: '/api/auth/demo-session',
+          method: 'POST',
+        },
+        (res) => {
+          let body = ''
+          res.on('data', (chunk) => {
+            body += chunk
+          })
+          res.on('end', () => {
+            try {
+              const parsed = JSON.parse(body) as { token?: string }
+              resolve(parsed.token ?? null)
+            } catch {
+              resolve(null)
+            }
+          })
+        },
+      )
+      req.on('error', () => resolve(null))
+      req.end()
+    })
+    if (token) cachedDemoToken = token
+    return cachedDemoToken
+  } catch {
+    return null
+  }
+}
 
 function resolveInsyncDir(): string {
   if (app.isPackaged) {
@@ -114,6 +176,16 @@ async function ensureStaticServer(): Promise<number> {
     }
     const ext = path.extname(filePath).toLowerCase()
     const contentType = MIME_TYPES[ext] || 'application/octet-stream'
+    if (ext === '.html' && cachedDemoToken) {
+      const html = fs.readFileSync(filePath, 'utf-8')
+      const seedScript = `<script>(function(){try{if(!localStorage.getItem('insync_demo_session_token')||localStorage.getItem('insync_auth_mode')!=='demo'){localStorage.setItem('insync_auth_mode','demo');localStorage.setItem('insync_demo_session_token',${JSON.stringify(cachedDemoToken)});}}catch(e){}})();</script>`
+      const injected = html.includes('<head>')
+        ? html.replace('<head>', `<head>${seedScript}`)
+        : `${seedScript}${html}`
+      res.writeHead(200, { 'Content-Type': contentType })
+      res.end(injected)
+      return
+    }
     res.writeHead(200, { 'Content-Type': contentType })
     fs.createReadStream(filePath).pipe(res)
   })
@@ -153,6 +225,7 @@ export async function launchInsyncWindow(
   } else {
     const webPort = await ensureStaticServer()
     await startInsyncBackend(webPort)
+    await ensureDemoSessionToken()
     targetUrl = `http://127.0.0.1:${webPort}/dashboard/`
   }
 
@@ -199,32 +272,6 @@ export async function launchInsyncWindow(
   })
 
   await win.loadURL(targetUrl)
-  if (currentMode === 'bundled') {
-    await win.webContents.executeJavaScript(`
-      (async () => {
-        try {
-          const existing = window.localStorage.getItem('insync_demo_session_token');
-          if (existing && existing.startsWith('insync_demo_')) {
-            if (window.localStorage.getItem('insync_auth_mode') !== 'demo') {
-              window.localStorage.setItem('insync_auth_mode', 'demo');
-              window.location.reload();
-            }
-            return;
-          }
-          const res = await fetch('/api/auth/demo-session', { method: 'POST' });
-          if (!res.ok) return;
-          const data = await res.json();
-          if (data && data.token) {
-            window.localStorage.setItem('insync_auth_mode', 'demo');
-            window.localStorage.setItem('insync_demo_session_token', data.token);
-            window.location.replace('/dashboard/');
-          }
-        } catch (e) {
-          console.error('Local InSync session bootstrap failed', e);
-        }
-      })();
-    `)
-  }
   const status = getInsyncStatus()
   onStatusChange?.(status)
   return status
