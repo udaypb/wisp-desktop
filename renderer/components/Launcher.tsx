@@ -136,6 +136,8 @@ export function Launcher() {
   const [openMenuId, setOpenMenuId] = useState<ProductId | null>(null)
   const [previewProduct, setPreviewProduct] = useState<ProductItem | null>(null)
   const [launchError, setLaunchError] = useState<string | null>(null)
+  const [nameInput, setNameInput] = useState('')
+  const [savingName, setSavingName] = useState(false)
   const [lastChecked, setLastChecked] = useState('Just now')
 
   useEffect(() => {
@@ -319,6 +321,20 @@ export function Launcher() {
       setBackendStatus(next)
     } finally {
       setBackendBusy(false)
+    }
+  }
+
+  async function handleSaveName(e: React.FormEvent) {
+    e.preventDefault()
+    const clean = nameInput.trim()
+    if (!clean || savingName) return
+    setSavingName(true)
+    try {
+      await window.wisp.updateSettings({ userName: clean })
+      const updated = await window.wisp.getInsyncBackendStatus()
+      setBackendStatus(updated)
+    } finally {
+      setSavingName(false)
     }
   }
 
@@ -770,6 +786,45 @@ export function Launcher() {
               CLOSE
             </button>
           </div>
+        </div>
+      ) : null}
+
+      {/* First-Run Name Prompt (when no app metadata exists yet) */}
+      {backendStatus?.needsProfileSetup ? (
+        <div className="fixed inset-0 z-40 grid place-items-center bg-black/80 p-4 backdrop-blur-sm">
+          <form
+            onSubmit={(e) => void handleSaveName(e)}
+            className="w-full max-w-sm border border-white/15 bg-[#111115] p-5 shadow-2xl"
+          >
+            <div className="mb-1 flex items-center gap-2">
+              <span className="h-2 w-2 rounded-sm bg-indigo-400" />
+              <h3 className="font-mono text-xs font-bold tracking-[0.14em] text-white">
+                WELCOME TO WISP SUITE
+              </h3>
+            </div>
+            <p className="mb-4 text-xs leading-relaxed text-zinc-400">
+              No local workspace metadata was found yet. Enter your name to personalize your local InSync workspaces.
+            </p>
+            <label className="mb-4 block">
+              <span className="mb-1.5 block font-mono text-[10px] tracking-wider text-zinc-400">YOUR NAME</span>
+              <input
+                type="text"
+                required
+                autoFocus
+                placeholder="e.g. Uday"
+                value={nameInput}
+                onChange={(e) => setNameInput(e.target.value)}
+                className="h-9 w-full border border-white/15 bg-[#09090b] px-3 text-xs text-white outline-none focus:border-indigo-400"
+              />
+            </label>
+            <button
+              type="submit"
+              disabled={savingName || !nameInput.trim()}
+              className="h-9 w-full bg-white font-mono text-[11px] font-bold tracking-wider text-zinc-950 transition hover:bg-zinc-200 disabled:opacity-50"
+            >
+              {savingName ? 'SAVING...' : 'CONTINUE'}
+            </button>
+          </form>
         </div>
       ) : null}
 

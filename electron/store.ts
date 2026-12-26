@@ -21,6 +21,7 @@ export type WispSettings = {
   customProviders: CustomProvider[]
   splitProviders: ServiceId[]
   insyncDataDir: string
+  userName: string
 }
 
 export const store = new Store<WispSettings>({
@@ -36,5 +37,6 @@ export const store = new Store<WispSettings>({
     customProviders: [],
     splitProviders: ['chatgpt', 'gemini'],
     insyncDataDir: '',
+    userName: '',
   },
 })

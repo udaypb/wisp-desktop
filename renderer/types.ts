@@ -16,6 +16,7 @@ export type Settings = {
   autoSendToBrowser: boolean
   customProviders?: CustomProvider[]
   splitProviders?: ServiceId[]
+  userName?: string
 }
 
 export type ScreenshotPreview = {

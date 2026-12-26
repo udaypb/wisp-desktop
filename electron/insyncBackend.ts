@@ -27,6 +27,8 @@ export type InsyncBackendStatus = {
   syncUrl: string
   token: string
   dataDir: string
+  userName: string
+  needsProfileSetup: boolean
   logs: string[]
 }
 
@@ -157,6 +159,8 @@ function emitStatus() {
 export function getInsyncBackendStatus(): InsyncBackendStatus {
   const dataDir = getDataDir()
   const secrets = loadOrCreateSecrets(dataDir)
+  const metadataExists = fs.existsSync(path.join(dataDir, 'metadata-store.json'))
+  const userName = store.get('userName')?.trim() || ''
   const apiRunning = Boolean(apiProc && apiProc.exitCode === null && !apiProc.killed)
   const syncRunning = Boolean(syncProc && syncProc.exitCode === null && !syncProc.killed)
   const mcpRunning = Boolean(mcpProc && mcpProc.exitCode === null && !mcpProc.killed)
@@ -172,6 +176,8 @@ export function getInsyncBackendStatus(): InsyncBackendStatus {
     syncUrl: `ws://127.0.0.1:${SYNC_PORT}/ws`,
     token: secrets.demoMcpToken,
     dataDir,
+    userName,
+    needsProfileSetup: !userName && !metadataExists,
     logs: [...logs],
   }
 }
@@ -211,7 +217,7 @@ export async function startInsyncBackend(webPort?: number): Promise<InsyncBacken
     MCP_PAIRING_SERVICE_TOKEN: secrets.mcpPairingToken,
     INSYNC_DEMO_USER_ID: 'local-owner',
     INSYNC_DEMO_USER_EMAIL: 'owner@local.insync',
-    INSYNC_DEMO_USER_NAME: 'Local Owner',
+    INSYNC_DEMO_USER_NAME: store.get('userName')?.trim() || 'Local Owner',
     INSYNC_DEMO_WORKSPACE_ID: 'local-workspace',
     INSYNC_DEMO_MCP_TOKEN: secrets.demoMcpToken,
     INSYNC_DEMO_MCP_SCOPES: 'documents:list,documents:read,documents:comment,documents:propose_edit,documents:write',
