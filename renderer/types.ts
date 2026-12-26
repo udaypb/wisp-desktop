@@ -17,6 +17,7 @@ export type Settings = {
   customProviders?: CustomProvider[]
   splitProviders?: ServiceId[]
   userName?: string
+  installedApps?: Record<'wisp-desktop' | 'insync-docs', boolean>
 }
 
 export type ScreenshotPreview = {

@@ -213,105 +213,309 @@ function remoteHtml() {
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
   <title>Wisp Remote</title>
   <style>
-    :root { color-scheme: dark; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    :root {
+      color-scheme: light dark;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", Inter, system-ui, sans-serif;
+
+      /* Smoked Glass (Dark default) */
+      --bg: #0f1117;
+      --bg-glow-1: rgba(99, 102, 241, 0.16);
+      --bg-glow-2: rgba(14, 165, 233, 0.14);
+      --chrome: rgba(24, 26, 33, 0.82);
+      --surface: rgba(32, 35, 43, 0.78);
+      --surface-hover: rgba(255, 255, 255, 0.11);
+      --surface-active: rgba(255, 255, 255, 0.16);
+      --border: rgba(255, 255, 255, 0.14);
+      --border-strong: rgba(255, 255, 255, 0.26);
+      --text: rgba(246, 247, 249, 0.96);
+      --text-secondary: rgba(212, 217, 226, 0.90);
+      --text-muted: rgba(168, 175, 190, 0.90);
+      --accent: #818cf8;
+      --accent-soft: rgba(129, 140, 248, 0.20);
+      --cycle-bg: rgba(14, 165, 233, 0.14);
+      --cycle-fg: #38bdf8;
+      --pad-bg: rgba(255, 255, 255, 0.06);
+      --pad-bg-active: rgba(255, 255, 255, 0.12);
+      --drag-bg: rgba(14, 165, 233, 0.10);
+      --drag-border: rgba(56, 189, 248, 0.30);
+      --drag-bg-active: rgba(14, 165, 233, 0.20);
+      --drag-border-active: rgba(56, 189, 248, 0.55);
+      --shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
+    }
+
+    @media (prefers-color-scheme: light) {
+      :root {
+        /* Frosted Mist (Light) */
+        --bg: #eef2f7;
+        --bg-glow-1: rgba(79, 70, 229, 0.10);
+        --bg-glow-2: rgba(14, 165, 233, 0.10);
+        --chrome: rgba(255, 255, 255, 0.80);
+        --surface: rgba(255, 255, 255, 0.78);
+        --surface-hover: rgba(15, 23, 42, 0.07);
+        --surface-active: rgba(15, 23, 42, 0.12);
+        --border: rgba(15, 23, 42, 0.12);
+        --border-strong: rgba(15, 23, 42, 0.24);
+        --text: rgba(15, 23, 42, 0.95);
+        --text-secondary: rgba(30, 41, 59, 0.88);
+        --text-muted: rgba(51, 65, 85, 0.86);
+        --accent: #4f46e5;
+        --accent-soft: rgba(79, 70, 229, 0.13);
+        --cycle-bg: rgba(14, 165, 233, 0.12);
+        --cycle-fg: #0369a1;
+        --pad-bg: rgba(255, 255, 255, 0.74);
+        --pad-bg-active: rgba(255, 255, 255, 0.95);
+        --drag-bg: rgba(14, 165, 233, 0.10);
+        --drag-border: rgba(2, 132, 199, 0.28);
+        --drag-bg-active: rgba(14, 165, 233, 0.20);
+        --drag-border-active: rgba(2, 132, 199, 0.50);
+        --shadow: 0 6px 20px rgba(15, 23, 42, 0.08);
+      }
+    }
+
     * { box-sizing: border-box; }
-    body { margin: 0; background: #09090b; color: white; touch-action: manipulation; }
-    button { touch-action: manipulation; border-radius: 10px; border: 1px solid rgba(255,255,255,.12); font-size: 15px; font-weight: 700; color: white; background: rgba(255,255,255,.1); cursor: pointer; }
+    html, body { height: 100%; }
+    body {
+      margin: 0;
+      background:
+        radial-gradient(circle at 12% 8%, var(--bg-glow-1), transparent 46%),
+        radial-gradient(circle at 88% 18%, var(--bg-glow-2), transparent 48%),
+        var(--bg);
+      color: var(--text);
+      touch-action: manipulation;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button {
+      touch-action: manipulation;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text);
+      background: var(--surface);
+      cursor: pointer;
+      transition: background-color 100ms ease-out, border-color 100ms ease-out, transform 100ms ease-out, opacity 100ms ease-out;
+    }
+    button:hover { border-color: var(--border-strong); }
+    button:active { transform: scale(0.98); }
+    button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
     /* ── Tab bar ── */
-    .tabbar { display: flex; position: sticky; top: 0; z-index: 10; background: #09090b; border-bottom: 1px solid rgba(255,255,255,.1); }
-    .tabbar button { flex: 1; height: 48px; border-radius: 0; border: none; border-bottom: 3px solid transparent; background: transparent; color: rgba(255,255,255,.5); font-size: 15px; font-weight: 600; cursor: pointer; }
-    .tabbar button.active { color: white; border-bottom-color: #0ea5e9; }
+    .tabbar {
+      display: flex;
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      background: var(--chrome);
+      backdrop-filter: blur(18px) saturate(1.4);
+      -webkit-backdrop-filter: blur(18px) saturate(1.4);
+      border-bottom: 1px solid var(--border);
+    }
+    .tabbar button {
+      flex: 1;
+      height: 48px;
+      border-radius: 0;
+      border: none;
+      border-bottom: 2.5px solid transparent;
+      background: transparent;
+      color: var(--text-muted);
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .tabbar button:hover { color: var(--text); background: var(--surface-hover); }
+    .tabbar button.active { color: var(--text); border-bottom-color: var(--accent); }
 
     /* ── Tab 1 — Buttons ── */
     #tab1 { display: block; max-width: 520px; margin: 0 auto; padding: 14px 16px 32px; }
-    #tab1 .btn { display: block; width: 100%; height: 54px; margin-bottom: 8px; }
-    #tab1 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
-    #tab1 .grid2 button { height: 48px; }
-    .status { margin-top: 10px; min-height: 20px; color: rgba(255,255,255,.5); font-size: 13px; }
+    #tab1 .btn {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      width: 100%;
+      height: 52px;
+      margin-bottom: 8px;
+      box-shadow: var(--shadow);
+      color: #ffffff;
+    }
+    #tab1 .btn:hover { opacity: 0.94; }
+    #tab1 .btn.btn-neutral {
+      background: var(--surface);
+      border-color: var(--border);
+      color: var(--text);
+    }
+    #tab1 .btn.btn-neutral:hover {
+      background: var(--surface-hover);
+      border-color: var(--border-strong);
+      opacity: 1;
+    }
+
+    /* Action button color themes + active toggles */
+    .btn-emerald { background: linear-gradient(180deg, #16a34a, #15803d); border-color: rgba(34, 197, 94, 0.75); }
+    .btn-slate   { background: linear-gradient(180deg, #475569, #334155); border-color: rgba(100, 116, 139, 0.75); }
+    .btn-cyan    { background: linear-gradient(180deg, #0891b2, #0e7490); border-color: rgba(34, 211, 238, 0.70); }
+    .btn-indigo  { background: linear-gradient(180deg, #4f46e5, #4338ca); border-color: rgba(129, 140, 248, 0.75); }
+    .btn-teal    { background: linear-gradient(180deg, #0d9488, #0f766e); border-color: rgba(45, 212, 191, 0.70); }
+    .btn-blue    { background: linear-gradient(180deg, #2563eb, #1d4ed8); border-color: rgba(96, 165, 250, 0.75); }
+    .btn-violet  { background: linear-gradient(180deg, #7c3aed, #6d28d9); border-color: rgba(167, 139, 250, 0.75); }
+    .btn-amber   { background: linear-gradient(180deg, #d97706, #b45309); border-color: rgba(251, 191, 36, 0.70); }
+    .btn-sky     { background: linear-gradient(180deg, #0284c7, #0369a1); border-color: rgba(56, 189, 248, 0.75); }
+    .btn-red     { background: linear-gradient(180deg, #dc2626, #b91c1c); border-color: rgba(248, 113, 113, 0.75); }
+    .btn-orange  { background: linear-gradient(180deg, #ea580c, #c2410c); border-color: rgba(251, 146, 60, 0.75); }
+
+    #quickTranscribeBtn.is-recording,
+    #transcribeShotBtn.is-recording {
+      background: linear-gradient(180deg, #dc2626, #b91c1c);
+      border-color: #ef4444;
+      box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.25), var(--shadow);
+    }
+    #bgTranscribeBtn.is-active {
+      background: linear-gradient(180deg, #16a34a, #15803d);
+      border-color: #22c55e;
+      box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.22), var(--shadow);
+    }
+
+    .status {
+      margin-top: 10px;
+      min-height: 20px;
+      padding: 6px 10px;
+      border-radius: 8px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text-secondary);
+      font-size: 12px;
+      font-weight: 500;
+    }
 
     /* ── Tab 2 — Controls ── */
     #tab2 { display: none; height: calc(100vh - 48px); flex-direction: column; overflow: hidden; }
     #tab2.visible { display: flex; }
+    .ctrl-top {
+      display: flex;
+      flex-shrink: 0;
+      height: clamp(168px, 32vh, 240px);
+      border-bottom: 1px solid var(--border);
+      background: var(--chrome);
+    }
+    #cycleBtn {
+      flex: 1;
+      height: 100%;
+      border-radius: 0;
+      border: none;
+      border-right: 1px solid var(--border);
+      font-size: 20px;
+      font-weight: 700;
+      background: var(--cycle-bg);
+      color: var(--cycle-fg);
+      letter-spacing: 0.4px;
+    }
+    #cycleBtn:hover { filter: brightness(1.06); }
+    .ctrl-quick-stack {
+      display: flex;
+      flex-direction: column;
+      width: clamp(118px, 36%, 220px);
+      flex-shrink: 0;
+      height: 100%;
+    }
+    .ctrl-quick-stack button {
+      flex: 1;
+      border-radius: 0;
+      border: none;
+      border-bottom: 1px solid var(--border);
+      background: transparent;
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .ctrl-quick-stack button:last-child { border-bottom: none; }
+    .ctrl-quick-stack button:hover { background: var(--surface-hover); }
+    .ctrl-quick-stack button:active { background: var(--surface-active); transform: none; }
+
     .ctrl-pads { display: flex; flex: 1; min-height: 0; padding: 10px; gap: 10px; }
-    .scroll-panel { flex: 7; display: flex; flex-direction: column; gap: 8px; }
-    .move-panel { flex: 3; display: flex; flex-direction: column; gap: 8px; }
+    .scroll-panel { flex: 7; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+    .move-panel { flex: 3; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
     #touchpad {
       flex: 1;
-      background: rgba(255,255,255,.06);
-      border: 1px solid rgba(255,255,255,.15);
+      background: var(--pad-bg);
+      border: 1px solid var(--border);
       border-radius: 14px;
-      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
       user-select: none; touch-action: none; cursor: ns-resize;
+      transition: background-color 100ms ease-out, border-color 100ms ease-out;
     }
-    #touchpad.active { background: rgba(255,255,255,.11); border-color: rgba(255,255,255,.3); }
+    #touchpad.active { background: var(--pad-bg-active); border-color: var(--border-strong); }
     #dragpad {
       flex: 1;
-      background: rgba(14,165,233,.08);
-      border: 1px solid rgba(14,165,233,.25);
+      background: var(--drag-bg);
+      border: 1px solid var(--drag-border);
       border-radius: 14px;
-      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
       user-select: none; touch-action: none; cursor: move;
+      transition: background-color 100ms ease-out, border-color 100ms ease-out;
     }
-    #dragpad.active { background: rgba(14,165,233,.18); border-color: rgba(14,165,233,.5); }
+    #dragpad.active { background: var(--drag-bg-active); border-color: var(--drag-border-active); }
     .scroll-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-    .scroll-btns button { height: 200px; font-size: 18px; }
-    .pad-label { color: rgba(255,255,255,.4); font-size: 13px; pointer-events: none; }
-    .pad-icon { font-size: 26px; pointer-events: none; }
+    .scroll-btns button { height: clamp(88px, 22vh, 170px); font-size: 16px; }
+    .scroll-btns button:hover { background: var(--surface-hover); }
+    #fsBtn { height: 44px; width: 100%; font-size: 13px; }
+    #fsBtn:hover { background: var(--surface-hover); }
+    .pad-label { color: var(--text-muted); font-size: 12px; text-align: center; padding: 0 8px; pointer-events: none; }
+    .pad-icon { font-size: 24px; color: var(--text-secondary); pointer-events: none; }
   </style>
 </head>
 <body>
   <div class="tabbar">
-    <button class="active" onclick="switchTab(1)" id="t1btn">Buttons</button>
-    <button onclick="switchTab(2)" id="t2btn">Controls</button>
+    <button class="active" onclick="switchTab(1)" id="t1btn" title="Quick action buttons">Buttons</button>
+    <button onclick="switchTab(2)" id="t2btn" title="Window and scroll controls">Controls</button>
   </div>
 
   <!-- TAB 1: Quick action buttons -->
   <div id="tab1">
-    <button id="quickTranscribeBtn" class="btn" onclick="action('quick-transcribe')" style="background:#16a34a;border-color:#22c55e;">⚡ Quick Transcribe + Send</button>
-    <button class="btn" onclick="action('take-screenshot')" style="background:#475569;border-color:#64748b;">📷 Screenshot Only</button>
-    <button id="transcribeShotBtn" class="btn" onclick="action('quick-transcribe-screenshot')" style="background:#0891b2;border-color:#22d3ee;">🎙📷 Transcribe + Screenshot</button>
-    <button id="bgTranscribeBtn" class="btn" onclick="action('background-transcribe-toggle')" style="background:#4338ca;border-color:#6366f1;">🎙 Local Whisper: Off</button>
-    <button class="btn" onclick="action('attach-transcript')" style="background:#0f766e;border-color:#14b8a6;">📋 Attach Transcript</button>
-    <button class="btn" onclick="action('python-code')" style="background:#2563eb;border-color:#3b82f6;">🐍 Full Python Code + Tests</button>
-    <button class="btn" onclick="action('kotlin-code')" style="background:#7c3aed;border-color:#8b5cf6;">⬡ Full Kotlin Code + Tests</button>
-    <button class="btn" onclick="action('complexity-dive')" style="background:#0f766e;border-color:#14b8a6;">⏱ Full Complexity Analysis</button>
-    <button class="btn" onclick="action('walkthrough')" style="background:#b45309;border-color:#d97706;">🔍 Coding Example Walkthrough</button>
-    <button class="btn" onclick="action('explain-now')" style="background:#0369a1;border-color:#0ea5e9;">💡 Quick Explain + Example</button>
-    <button class="btn" onclick="action('retry-format')" style="background:#dc2626;border-color:#ef4444;">⚠ Format This Tab NOW</button>
-    <button class="btn" onclick="action('retry-all')" style="background:#d97706;border-color:#f59e0b;">⟳ Stop &amp; Retry All Tabs</button>
-    <button class="btn" onclick="action('toggle-visibility')" style="background:rgba(255,255,255,.1);">👁 Show / Hide Window</button>
+    <button id="quickTranscribeBtn" class="btn btn-emerald" onclick="action('quick-transcribe')" title="Record voice and send to active tab">⚡ Quick Transcribe + Send</button>
+    <button class="btn btn-slate" onclick="action('take-screenshot')" title="Capture screenshot behind Wisp">📷 Screenshot Only</button>
+    <button id="transcribeShotBtn" class="btn btn-cyan" onclick="action('quick-transcribe-screenshot')" title="Record voice and send with screenshot">🎙📷 Transcribe + Screenshot</button>
+    <button id="bgTranscribeBtn" class="btn btn-indigo" onclick="action('background-transcribe-toggle')" title="Toggle background Whisper transcription">🎙 Local Whisper: Off</button>
+    <button class="btn btn-teal" onclick="action('attach-transcript')" title="Attach latest transcript">📋 Attach Transcript</button>
+    <button class="btn btn-blue" onclick="action('python-code')" title="Generate Python solution and tests">🐍 Full Python Code + Tests</button>
+    <button class="btn btn-violet" onclick="action('kotlin-code')" title="Generate Kotlin solution and tests">⬡ Full Kotlin Code + Tests</button>
+    <button class="btn btn-teal" onclick="action('complexity-dive')" title="Analyze time and space complexity">⏱ Full Complexity Analysis</button>
+    <button class="btn btn-amber" onclick="action('walkthrough')" title="Walk through coding example">🔍 Coding Example Walkthrough</button>
+    <button class="btn btn-sky" onclick="action('explain-now')" title="Quick explanation with example">💡 Quick Explain + Example</button>
+    <button class="btn btn-red" onclick="action('retry-format')" title="Format current tab output">⚠ Format This Tab NOW</button>
+    <button class="btn btn-orange" onclick="action('retry-all')" title="Stop and retry all AI tabs">⟳ Stop &amp; Retry All Tabs</button>
+    <button class="btn btn-neutral" onclick="action('toggle-visibility')" title="Show or hide Wisp window">👁 Show / Hide Window</button>
     <div id="status" class="status">Ready.</div>
   </div>
 
   <!-- TAB 2: Controls -->
   <div id="tab2">
-    <div style="display:flex;flex-shrink:0;border-bottom:1px solid rgba(255,255,255,.1);">
-      <button id="cycleBtn" onclick="cycleTab()" style="flex:1;height:300px;border-radius:0;border:none;border-right:1px solid rgba(255,255,255,.1);font-size:22px;font-weight:800;background:#0c1a2e;color:#38bdf8;letter-spacing:.5px;">● GPT</button>
-      <div style="display:flex;flex-direction:column;width:300px;flex-shrink:0;height:300px;">
-        <button onclick="action('toggle-visibility')" style="flex:1;border-radius:0;border:none;border-bottom:1px solid rgba(255,255,255,.08);background:rgba(255,255,255,.06);font-size:13px;font-weight:600;">👁 Show/Hide</button>
-        <button onclick="action('toggle-click-through')" style="flex:1;border-radius:0;border:none;border-bottom:1px solid rgba(255,255,255,.08);background:rgba(255,255,255,.06);font-size:13px;font-weight:600;">Click-thru</button>
-        <button onclick="action('opacity-down')" style="flex:1;border-radius:0;border:none;border-bottom:1px solid rgba(255,255,255,.08);background:rgba(255,255,255,.06);font-size:13px;font-weight:600;">☀ Dim</button>
-        <button onclick="action('opacity-up')" style="flex:1;border-radius:0;border:none;background:rgba(255,255,255,.06);font-size:13px;font-weight:600;">☀ Bright</button>
+    <div class="ctrl-top">
+      <button id="cycleBtn" onclick="cycleTab()" title="Cycle active AI provider tab">● GPT</button>
+      <div class="ctrl-quick-stack">
+        <button onclick="action('toggle-visibility')" title="Show or hide Wisp window">👁 Show/Hide</button>
+        <button onclick="action('toggle-click-through')" title="Toggle click-through mode">Click-thru</button>
+        <button onclick="action('opacity-down')" title="Decrease window opacity">☀ Dim</button>
+        <button onclick="action('opacity-up')" title="Increase window opacity">☀ Bright</button>
       </div>
     </div>
     <div class="ctrl-pads">
       <div class="scroll-panel">
-        <div id="touchpad">
+        <div id="touchpad" title="Drag vertically or scroll to scroll Wisp">
           <span class="pad-icon">↕</span>
           <span class="pad-label">Scroll (touch or trackpad)</span>
         </div>
         <div class="scroll-btns">
-          <button onclick="action('scroll-up')">↑ Scroll Up</button>
-          <button onclick="action('scroll-down')">↓ Scroll Down</button>
+          <button onclick="action('scroll-up')" title="Scroll up">↑ Scroll Up</button>
+          <button onclick="action('scroll-down')" title="Scroll down">↓ Scroll Down</button>
         </div>
       </div>
       <div class="move-panel">
-        <div id="dragpad">
+        <div id="dragpad" title="Drag to move the Wisp window">
           <span class="pad-icon">✥</span>
           <span class="pad-label">Drag window</span>
         </div>
-        <button id="fsBtn" onclick="toggleFullscreen()" style="height:44px;width:100%;font-size:13px;background:rgba(255,255,255,.08);">⛶ Full Screen</button>
+        <button id="fsBtn" onclick="toggleFullscreen()" title="Toggle fullscreen remote">⛶ Full Screen</button>
       </div>
     </div>
   </div>
@@ -330,24 +534,21 @@ function remoteHtml() {
       const data = await call('/action?name=' + encodeURIComponent(name));
       if (name === 'quick-transcribe' && data?.ok) {
         const btn = document.getElementById('quickTranscribeBtn');
-        const recording = data.result?.recording;
+        const recording = Boolean(data.result?.recording);
         btn.textContent = recording ? '⏺ Recording… tap to send' : '⚡ Quick Transcribe + Send';
-        btn.style.background = recording ? '#dc2626' : '#16a34a';
-        btn.style.borderColor = recording ? '#ef4444' : '#22c55e';
+        btn.classList.toggle('is-recording', recording);
       }
       if (name === 'quick-transcribe-screenshot' && data?.ok) {
         const btn = document.getElementById('transcribeShotBtn');
-        const recording = data.result?.recording;
+        const recording = Boolean(data.result?.recording);
         btn.textContent = recording ? '⏺ Recording… tap to send with screenshot' : '🎙📷 Transcribe + Screenshot';
-        btn.style.background = recording ? '#dc2626' : '#0891b2';
-        btn.style.borderColor = recording ? '#ef4444' : '#22d3ee';
+        btn.classList.toggle('is-recording', recording);
       }
       if (name === 'background-transcribe-toggle' && data?.ok) {
         const btn = document.getElementById('bgTranscribeBtn');
-        const listening = data.result?.listening;
+        const listening = Boolean(data.result?.listening);
         btn.textContent = listening ? '🎙 Local Whisper: On' : '🎙 Local Whisper: Off';
-        btn.style.background = listening ? '#16a34a' : '#4338ca';
-        btn.style.borderColor = listening ? '#22c55e' : '#6366f1';
+        btn.classList.toggle('is-active', listening);
       }
     }
 

@@ -3,9 +3,10 @@ import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
-import { Circle, Focus, Folder, Play, Square, Send, TerminalSquare } from 'lucide-react'
+import { Circle, Focus, Folder, Info, Play, Send, Square, TerminalSquare } from 'lucide-react'
 
 const DEFAULT_CWD = '/Users/udaypb/Documents/tech_interviews_2026'
+const TRANSCRIBE_HINT = 'Transcribe uses Claude, then sends to Codex'
 
 type Props = {
   visible: boolean
@@ -31,7 +32,7 @@ export function CodexPanel({ visible }: Props) {
       fontSize: 12,
       lineHeight: 1.15,
       theme: {
-        background: '#09090b',
+        background: '#0d0f14',
         foreground: '#e5e7eb',
         cursor: '#38bdf8',
         selectionBackground: '#0ea5e955',
@@ -40,12 +41,12 @@ export function CodexPanel({ visible }: Props) {
     const fit = new FitAddon()
     terminal.loadAddon(fit)
 
-    // Intercept link clicks — localhost URLs open as an in-app tab, others open normally.
+    // Intercept link clicks — localhost URLs open as an in-app tab, external URLs via system browser.
     const links = new WebLinksAddon((_event, url) => {
       if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i.test(url)) {
         void window.wisp.openLocalhost(url)
       } else {
-        window.open(url, '_blank')
+        void window.wisp.openExternal(url)
       }
     })
     terminal.loadAddon(links)
@@ -93,10 +94,24 @@ export function CodexPanel({ visible }: Props) {
 
   useEffect(() => {
     if (!visible) return
-    window.setTimeout(() => {
+    const rafId = window.requestAnimationFrame(() => {
+      try {
+        if (containerRef.current && containerRef.current.offsetWidth > 0) {
+          fitRef.current?.fit()
+        }
+      } catch {
+        // Ignore transient layout errors during mount/open.
+      }
+      fitTerminal()
+    })
+    const timerId = window.setTimeout(() => {
       fitTerminal()
       terminalRef.current?.focus()
     }, 0)
+    return () => {
+      window.cancelAnimationFrame(rafId)
+      window.clearTimeout(timerId)
+    }
   }, [visible])
 
   async function start() {
@@ -158,65 +173,115 @@ export function CodexPanel({ visible }: Props) {
   }
 
   return (
-    <div className={`${visible ? 'flex' : 'hidden'} min-h-0 flex-1 flex-col bg-zinc-950`}>
-      <div className="flex shrink-0 items-center gap-2 border-b border-white/10 bg-black/70 px-2 py-1.5">
-        <TerminalSquare size={15} className="shrink-0 text-sky-300" />
-        <div className="flex min-w-0 flex-1 items-center gap-1 rounded-md border border-white/10 bg-black/35 px-2">
-          <Folder size={13} className="shrink-0 text-white/45" />
+    <div className={`${visible ? 'flex' : 'hidden'} min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden bg-wisp-window`}>
+      {/* Top Toolbar */}
+      <div className="wisp-glass-chrome flex min-h-[38px] shrink-0 items-center gap-1.5 border-b border-wisp-border px-2.5 py-1">
+        <TerminalSquare
+          size={15}
+          className="shrink-0 text-wisp-accent"
+          aria-hidden="true"
+        />
+        <div className="relative flex min-w-0 flex-1 items-center">
+          <Folder
+            size={13}
+            className="pointer-events-none absolute left-2 shrink-0 text-wisp-text-muted"
+            aria-hidden="true"
+          />
           <input
+            type="text"
             value={cwd}
             onChange={(event) => setCwd(event.target.value)}
             disabled={running}
-            className="h-8 min-w-0 flex-1 bg-transparent text-[11px] text-white/80 outline-none disabled:opacity-55"
+            placeholder="Working directory"
+            aria-label="Codex working directory"
+            title={cwd}
+            className="wisp-input h-7 w-full min-w-0 pl-7 pr-2 font-mono text-[11px] disabled:cursor-not-allowed disabled:opacity-55"
           />
         </div>
         <button
-          title="Start Codex"
-          onClick={start}
+          type="button"
+          title="Start Codex session"
+          aria-label="Start Codex session"
+          onClick={() => void start()}
           disabled={running}
-          className="grid h-8 w-8 place-items-center rounded-md bg-emerald-500/80 text-white hover:bg-emerald-500 disabled:opacity-35"
+          className="wisp-transition wisp-pressable grid h-7 w-7 shrink-0 place-items-center rounded-md bg-emerald-600 text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-35"
         >
-          <Play size={14} />
+          <Play size={13} />
         </button>
         <button
-          title="Stop Codex"
-          onClick={stop}
+          type="button"
+          title="Stop Codex session"
+          aria-label="Stop Codex session"
+          onClick={() => void stop()}
           disabled={!running}
-          className="grid h-8 w-8 place-items-center rounded-md bg-red-500/80 text-white hover:bg-red-500 disabled:opacity-35"
+          className="wisp-transition wisp-pressable grid h-7 w-7 shrink-0 place-items-center rounded-md bg-rose-600 text-white hover:bg-rose-500 disabled:cursor-not-allowed disabled:opacity-35"
         >
-          <Square size={13} />
+          <Square size={12} />
         </button>
         <button
+          type="button"
           title="Focus Codex terminal"
+          aria-label="Focus Codex terminal"
           onClick={() => terminalRef.current?.focus()}
-          className="grid h-8 w-8 place-items-center rounded-md bg-white/10 text-white/75 hover:bg-white/20"
+          className="wisp-btn-subtle wisp-transition wisp-pressable grid h-7 w-7 shrink-0 place-items-center border border-wisp-border bg-wisp-surface text-wisp-text-secondary hover:text-wisp-text"
         >
           <Focus size={13} />
         </button>
       </div>
 
-      <div ref={containerRef} className="min-h-0 flex-1 overflow-hidden bg-zinc-950 p-1" />
-
-      <div className="flex shrink-0 items-center gap-2 border-t border-white/10 bg-black/75 px-2 py-1.5">
-        <div className="flex items-center gap-1 text-[10px] text-white/45">
-          <Circle size={8} className={running ? 'fill-emerald-400 text-emerald-400' : 'fill-zinc-500 text-zinc-500'} />
-          <span className="max-w-[82px] truncate">{status}</span>
+      {/* Smoked-Dark Terminal Canvas inside Adaptive Frosted Container */}
+      <div className="min-h-0 min-w-0 flex-1 overflow-hidden bg-wisp-window p-2">
+        <div className="h-full w-full min-w-0 overflow-hidden rounded-lg border border-wisp-border bg-[#0d0f14] p-1.5 shadow-inner">
+          <div ref={containerRef} className="h-full w-full min-w-0 overflow-hidden" />
         </div>
-        <div className="hidden text-[10px] text-white/40 min-[560px]:block">Transcribe uses Claude, then sends to Codex</div>
+      </div>
+
+      {/* Bottom Prompt Bar */}
+      <div className="wisp-glass-chrome flex shrink-0 items-center gap-2 border-t border-wisp-border px-2.5 py-1.5">
+        <div
+          title={`${status} · ${TRANSCRIBE_HINT}`}
+          aria-label={`Codex status: ${status}. ${TRANSCRIBE_HINT}`}
+          className="flex max-w-[84px] shrink-0 items-center gap-1.5 rounded-full border border-wisp-border bg-wisp-surface px-2 py-0.5 text-[10px] font-medium text-wisp-text-secondary"
+        >
+          <Circle
+            size={7}
+            className={
+              running
+                ? 'shrink-0 fill-emerald-500 text-emerald-500'
+                : 'shrink-0 fill-wisp-text-muted text-wisp-text-muted'
+            }
+          />
+          <span className="truncate">{status}</span>
+        </div>
+
+        <span
+          title={TRANSCRIBE_HINT}
+          aria-label={TRANSCRIBE_HINT}
+          className="inline-flex shrink-0 items-center text-[10px] text-wisp-text-muted"
+        >
+          <Info size={13} className="shrink-0 text-wisp-accent min-[560px]:hidden" />
+          <span className="hidden whitespace-nowrap min-[560px]:inline">{TRANSCRIBE_HINT}</span>
+        </span>
+
         <input
+          type="text"
           value={prompt}
           onChange={(event) => setPrompt(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === 'Enter') void sendPrompt()
           }}
           placeholder="Paste prompt"
-          className="h-8 min-w-0 flex-1 rounded-md border border-white/10 bg-white/5 px-2 text-xs text-white outline-none focus:border-sky-400"
+          aria-label="Paste prompt to send to Codex"
+          className="wisp-input h-7 min-w-0 flex-1 px-2.5 text-xs"
         />
+
         <button
-          title="Send prompt"
-          onClick={sendPrompt}
+          type="button"
+          title="Send prompt to Codex (Enter)"
+          aria-label="Send prompt to Codex"
+          onClick={() => void sendPrompt()}
           disabled={!running || !prompt.trim()}
-          className="grid h-8 w-8 place-items-center rounded-md bg-sky-500/80 text-white hover:bg-sky-500 disabled:opacity-35"
+          className="wisp-btn-primary wisp-transition wisp-pressable grid h-7 w-7 shrink-0 place-items-center"
         >
           <Send size={13} />
         </button>

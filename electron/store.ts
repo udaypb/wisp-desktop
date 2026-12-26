@@ -22,6 +22,7 @@ export type WispSettings = {
   splitProviders: ServiceId[]
   insyncDataDir: string
   userName: string
+  installedApps: Record<'wisp-desktop' | 'insync-docs', boolean>
 }
 
 export const store = new Store<WispSettings>({
@@ -38,5 +39,9 @@ export const store = new Store<WispSettings>({
     splitProviders: ['chatgpt', 'gemini'],
     insyncDataDir: '',
     userName: '',
+    installedApps: {
+      'wisp-desktop': true,
+      'insync-docs': true,
+    },
   },
 })

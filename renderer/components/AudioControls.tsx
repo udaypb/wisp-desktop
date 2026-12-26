@@ -21,21 +21,27 @@ export function AudioControls({
 }: Props) {
   const busy = pending || pendingCurrent
   return (
-    <div className="flex h-[44px] shrink-0 items-center gap-1.5 border-t border-white/10 bg-[#0b0b0e]/95 px-2.5 text-xs">
+    <div className="wisp-glass-chrome flex h-[44px] shrink-0 items-center gap-1.5 border-t border-wisp-border px-2.5 text-xs">
       <button
-        title={onCurrent ? 'Stop transcription (current tab)' : 'Transcribe to current tab'}
+        type="button"
+        title={onCurrent ? 'Stop dictation into active tab' : 'Dictate into active tab'}
+        aria-label={onCurrent ? 'Stop dictation into active tab' : 'Dictate into active tab'}
+        aria-pressed={onCurrent}
         onClick={onToggleCurrent}
         disabled={busy}
-        className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded px-2.5 text-[11px] font-medium transition disabled:cursor-not-allowed disabled:opacity-50 ${
+        className={`wisp-transition wisp-pressable inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-[11px] font-medium disabled:cursor-not-allowed disabled:opacity-45 ${
           onCurrent
-            ? 'bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/40'
-            : 'bg-white/[0.06] text-zinc-300 hover:bg-white/12 hover:text-white'
+            ? 'border-sky-500/40 bg-sky-500/15 text-sky-800 dark:text-sky-300'
+            : 'border-wisp-border bg-wisp-surface text-wisp-text-secondary hover:bg-wisp-hover hover:text-wisp-text'
         }`}
       >
         {pendingCurrent ? (
           <MicOff size={12} className="animate-spin opacity-60" />
         ) : onCurrent ? (
-          <Mic size={12} className="animate-pulse text-sky-300" />
+          <>
+            <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-sky-600 dark:bg-sky-300" />
+            <Mic size={12} className="text-sky-800 dark:text-sky-300" />
+          </>
         ) : (
           <MicOff size={12} />
         )}
@@ -43,19 +49,25 @@ export function AudioControls({
       </button>
 
       <button
-        title={on ? 'Stop transcription (Option+Cmd+M)' : 'Transcribe to all tabs (Option+Cmd+M)'}
+        type="button"
+        title={on ? 'Stop dictating into all 4 AI tabs (⌥⌘M)' : 'Dictate into all 4 AI tabs (⌥⌘M)'}
+        aria-label={on ? 'Stop dictating into all 4 AI tabs' : 'Dictate into all 4 AI tabs'}
+        aria-pressed={on}
         onClick={onToggle}
         disabled={busy}
-        className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded px-2.5 text-[11px] font-medium transition disabled:cursor-not-allowed disabled:opacity-50 ${
+        className={`wisp-transition wisp-pressable inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-[11px] font-medium disabled:cursor-not-allowed disabled:opacity-45 ${
           on
-            ? 'bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-400/40'
-            : 'bg-white/[0.06] text-zinc-300 hover:bg-white/12 hover:text-white'
+            ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-800 dark:text-emerald-300'
+            : 'border-wisp-border bg-wisp-surface text-wisp-text-secondary hover:bg-wisp-hover hover:text-wisp-text'
         }`}
       >
         {pending ? (
           <Mic size={12} className="animate-spin opacity-60" />
         ) : on ? (
-          <Mic size={12} className="animate-pulse text-emerald-300" />
+          <>
+            <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-emerald-600 dark:bg-emerald-300" />
+            <Mic size={12} className="text-emerald-800 dark:text-emerald-300" />
+          </>
         ) : (
           <Mic size={12} />
         )}
@@ -65,12 +77,17 @@ export function AudioControls({
       <div className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5">
         {transcript ? (
           <>
-            <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-emerald-400" />
-            <span className="truncate text-[11px] text-zinc-300">{transcript}</span>
+            <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-emerald-500 dark:bg-emerald-400" />
+            <span className="min-w-0 truncate text-[11px] text-wisp-text-secondary" title={transcript}>
+              {transcript}
+            </span>
           </>
         ) : (
-          <span className="ml-auto font-mono text-[10px] tracking-wider text-zinc-500">
-            {on || onCurrent ? 'LISTENING' : 'READY'}
+          <span className="ml-auto inline-flex shrink-0 items-center gap-1.5 font-mono text-[10px] tracking-wider text-wisp-text-muted">
+            {on || onCurrent ? (
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500 dark:bg-emerald-400" />
+            ) : null}
+            {on || onCurrent ? 'Listening' : 'Ready'}
           </span>
         )}
       </div>

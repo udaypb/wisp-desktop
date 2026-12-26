@@ -27,6 +27,9 @@ export type InsyncBackendStatus = {
   syncUrl: string
   token: string
   dataDir: string
+  metadataFile: string
+  snapshotsDir: string
+  secretsFile: string
   userName: string
   needsProfileSetup: boolean
   logs: string[]
@@ -75,6 +78,7 @@ type LocalSecrets = {
   internalServiceToken: string
   mcpPairingToken: string
   demoMcpToken: string
+  demoSessionToken?: string
 }
 
 function loadOrCreateSecrets(dataDir: string): LocalSecrets {
@@ -97,6 +101,19 @@ function loadOrCreateSecrets(dataDir: string): LocalSecrets {
   }
   fs.writeFileSync(file, JSON.stringify(secrets, null, 2), { mode: 0o600 })
   return secrets
+}
+
+export function getPersistedDemoSessionToken(): string | null {
+  const secrets = loadOrCreateSecrets(getDataDir())
+  return secrets.demoSessionToken || null
+}
+
+export function savePersistedDemoSessionToken(token: string) {
+  const dataDir = getDataDir()
+  const file = path.join(dataDir, 'local-secrets.json')
+  const secrets = loadOrCreateSecrets(dataDir)
+  secrets.demoSessionToken = token
+  fs.writeFileSync(file, JSON.stringify(secrets, null, 2), { mode: 0o600 })
 }
 
 function findPythonBinary(): string | null {
@@ -159,7 +176,10 @@ function emitStatus() {
 export function getInsyncBackendStatus(): InsyncBackendStatus {
   const dataDir = getDataDir()
   const secrets = loadOrCreateSecrets(dataDir)
-  const metadataExists = fs.existsSync(path.join(dataDir, 'metadata-store.json'))
+  const metadataFile = path.join(dataDir, 'metadata-store.json')
+  const snapshotsDir = path.join(dataDir, 'sync-snapshots')
+  const secretsFile = path.join(dataDir, 'local-secrets.json')
+  const metadataExists = fs.existsSync(metadataFile)
   const userName = store.get('userName')?.trim() || ''
   const apiRunning = Boolean(apiProc && apiProc.exitCode === null && !apiProc.killed)
   const syncRunning = Boolean(syncProc && syncProc.exitCode === null && !syncProc.killed)
@@ -176,6 +196,9 @@ export function getInsyncBackendStatus(): InsyncBackendStatus {
     syncUrl: `ws://127.0.0.1:${SYNC_PORT}/ws`,
     token: secrets.demoMcpToken,
     dataDir,
+    metadataFile,
+    snapshotsDir,
+    secretsFile,
     userName,
     needsProfileSetup: !userName && !metadataExists,
     logs: [...logs],

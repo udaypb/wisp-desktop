@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, shell } from 'electron'
 import path from 'node:path'
 import fs from 'node:fs'
-import { attachBrowser, attachScreenshotsToServices, clickMicInBrowsers, injectTextToAllTabs, injectToBrowser, injectToServices, openLocalhostTab, quickTranscribeInBrowsers, removeBrowserView, resetBrowserViews, sendPromptWithScreenshotsToServices, sendTextToServices, resizeBrowser, setSplitMode, scrollActiveBrowser, scrollActiveBrowserByDelta, stopServices, transcribeWithClaudeForCodex } from './browserView.js'
+import { attachBrowser, attachScreenshotsToServices, clickMicInBrowsers, injectTextToAllTabs, injectToBrowser, injectToServices, openLocalhostTab, quickTranscribeInBrowsers, removeBrowserView, resetBrowserViews, sendPromptWithScreenshotsToServices, sendTextToServices, resizeBrowser, setSplitMode, scrollActiveBrowser, scrollActiveBrowserByDelta, stopServices, syncBrowserBounds, transcribeWithClaudeForCodex } from './browserView.js'
 import { startRemoteServer, getRemoteInfo, type RemoteAction } from './remoteServer.js'
 import { registerShortcuts } from './shortcuts.js'
 import { isCodexTerminalRunning, pasteToCodexTerminal, resizeCodexTerminal, sendPromptToCodexTerminal, startCodexTerminal, stopCodexTerminal, writeCodexTerminal } from './codexCli.js'
@@ -148,6 +148,26 @@ function wireIpc() {
     return status
   })
   ipcMain.handle('launcher:insync-status', () => getInsyncStatus())
+  ipcMain.handle('launcher:install-app', async (_event, appId: 'wisp-desktop' | 'insync-docs') => {
+    const installed = { ...(store.get('installedApps') ?? { 'wisp-desktop': true, 'insync-docs': true }) }
+    installed[appId] = true
+    store.set('installedApps', installed)
+    if (appId === 'insync-docs') {
+      await startInsyncBackend()
+    }
+    return store.store
+  })
+  ipcMain.handle('launcher:uninstall-app', (_event, appId: 'wisp-desktop' | 'insync-docs') => {
+    if (appId === 'wisp-desktop' && mainWindow && !mainWindow.isDestroyed()) mainWindow.close()
+    if (appId === 'insync-docs') {
+      closeInsyncWindow()
+      stopInsyncBackend()
+    }
+    const installed = { ...(store.get('installedApps') ?? { 'wisp-desktop': true, 'insync-docs': true }) }
+    installed[appId] = false
+    store.set('installedApps', installed)
+    return store.store
+  })
   ipcMain.handle('insync-backend:start', () => startInsyncBackend())
   ipcMain.handle('insync-backend:stop', () => stopInsyncBackend())
   ipcMain.handle('insync-backend:status', () => getInsyncBackendStatus())
@@ -208,6 +228,9 @@ function wireIpc() {
   ipcMain.handle('browser:set-visible', (_event, visible: boolean) => {
     if (mainWindow && !mainWindow.isDestroyed()) resizeBrowser(mainWindow, visible)
   })
+  ipcMain.on('browser:sync-bounds', (_event, bounds: { y: number; height: number }) => {
+    if (mainWindow && !mainWindow.isDestroyed()) syncBrowserBounds(mainWindow, bounds)
+  })
   ipcMain.handle('browser:set-split', (_event, enabled: boolean, providers?: ServiceId[]) => {
     if (mainWindow && !mainWindow.isDestroyed()) setSplitMode(mainWindow, enabled, providers)
   })
@@ -249,7 +272,10 @@ function wireIpc() {
 
   ipcMain.handle('window:set-click-through', (_event, enabled: boolean) => {
     clickThrough = enabled
-    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setIgnoreMouseEvents(enabled, { forward: true })
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.setIgnoreMouseEvents(enabled, { forward: true })
+      mainWindow.webContents.send('click-through-changed', clickThrough)
+    }
   })
 
   ipcMain.handle('window:set-opacity', (_event, value: number) => {

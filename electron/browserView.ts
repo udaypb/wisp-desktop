@@ -30,8 +30,10 @@ let splitMode = false
 let splitProviders: ServiceId[] = ['chatgpt', 'gemini']
 
 
-const TOP_CHROME = 76  // streamlined header (38) + provider strip (38)
-const BOTTOM_HUD = 44  // streamlined audio/transcript dock (44)
+const DEFAULT_TOP_CHROME = 76  // streamlined header (38) + provider strip (38)
+const DEFAULT_BOTTOM_HUD = 44  // streamlined audio/transcript dock (44)
+let topChrome = DEFAULT_TOP_CHROME
+let bottomHud = DEFAULT_BOTTOM_HUD
 
 export function attachBrowser(win: BrowserWindow, service: ServiceId) {
   activeService = service
@@ -49,6 +51,8 @@ export function resetBrowserViews() {
   }
   browserViews.clear()
   activeService = null
+  topChrome = DEFAULT_TOP_CHROME
+  bottomHud = DEFAULT_BOTTOM_HUD
 }
 
 export function removeBrowserView(service: ServiceId) {
@@ -144,16 +148,32 @@ function ensureBrowserView(win: BrowserWindow, service: ServiceId) {
   return view
 }
 
+export function syncBrowserBounds(win: BrowserWindow, bounds: { y: number; height: number }) {
+  if (!bounds || !Number.isFinite(bounds.y) || !Number.isFinite(bounds.height)) return
+  if (bounds.height <= 0 || bounds.y < 0) return
+
+  const [, winHeight] = win.getContentSize()
+  if (winHeight <= 0 || bounds.y >= winHeight) return
+
+  const nextTop = Math.max(0, Math.min(winHeight - 1, Math.round(bounds.y)))
+  const nextBottom = Math.max(0, Math.min(winHeight - nextTop, Math.round(winHeight - (bounds.y + bounds.height))))
+
+  if (nextTop === topChrome && nextBottom === bottomHud) return
+  topChrome = nextTop
+  bottomHud = nextBottom
+  resizeBrowser(win, browserVisible)
+}
+
 export function resizeBrowser(win: BrowserWindow, visible = browserVisible) {
   browserVisible = visible
   const [width, height] = win.getContentSize()
-  const h = Math.max(0, height - TOP_CHROME - BOTTOM_HUD)
-  const shownBounds = { x: 0, y: TOP_CHROME, width, height: h }
+  const h = Math.max(0, height - topChrome - bottomHud)
+  const shownBounds = { x: 0, y: topChrome, width, height: h }
   // Keep inactive views at full size (just shifted off-screen) instead of
   // collapsing to a 1x1-ish box — some pages (e.g. Gemini's rich-text editor)
   // don't mount/measure their UI correctly at near-zero size, which breaks
   // selectors for injection and the mic/send buttons while a tab is hidden.
-  const hiddenBounds = { x: -width, y: TOP_CHROME, width, height: h }
+  const hiddenBounds = { x: -width, y: topChrome, width, height: h }
 
   const activeSplitList = splitProviders.length >= 2 ? splitProviders : ['chatgpt', 'gemini']
   const showingSplit = splitMode && visible && Boolean(activeService && activeSplitList.includes(activeService))
@@ -165,11 +185,11 @@ export function resizeBrowser(win: BrowserWindow, visible = browserVisible) {
       const colWidth = Math.floor(width / count)
       const x = splitIdx * colWidth
       const w = splitIdx === count - 1 ? width - x : colWidth
-      view.setBounds({ x, y: TOP_CHROME, width: w, height: h })
+      view.setBounds({ x, y: topChrome, width: w, height: h })
       view.setAutoResize({ width: true, height: false, horizontal: false, vertical: false })
     } else {
       const isActive = visible && service === activeService && !showingSplit
-      view.setBounds(isActive ? { x: 0, y: TOP_CHROME, width, height: h } : hiddenBounds)
+      view.setBounds(isActive ? shownBounds : hiddenBounds)
       view.setAutoResize({ width: isActive, height: false, horizontal: false, vertical: false })
     }
   }
@@ -178,7 +198,7 @@ export function resizeBrowser(win: BrowserWindow, visible = browserVisible) {
 function prepareOffscreenAutomationView(win: BrowserWindow, service: ServiceId) {
   const view = ensureBrowserView(win, service)
   const [width, height] = win.getContentSize()
-  const h = Math.max(0, height - TOP_CHROME - BOTTOM_HUD)
+  const h = Math.max(0, height - topChrome - bottomHud)
   const automationWidth = Math.max(width, 960)
   const automationHeight = Math.max(h, 720)
 
@@ -186,7 +206,7 @@ function prepareOffscreenAutomationView(win: BrowserWindow, service: ServiceId) 
   // offscreen, which is enough for ChatGPT/Gemini/Claude composers to mount and
   // accept paste/click automation without visible tab hopping.
   if (!(browserVisible && activeService === service)) {
-    view.setBounds({ x: -automationWidth, y: TOP_CHROME, width: automationWidth, height: automationHeight })
+    view.setBounds({ x: -automationWidth, y: topChrome, width: automationWidth, height: automationHeight })
     view.setAutoResize({ width: false, height: false, horizontal: false, vertical: false })
   }
 

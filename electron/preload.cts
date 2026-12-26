@@ -4,7 +4,9 @@ const api = {
   getSettings: () => ipcRenderer.invoke('settings:get'),
   updateSettings: (settings: unknown) => ipcRenderer.invoke('settings:update', settings),
   openService: (service: string) => ipcRenderer.invoke('browser:open-service', service),
+  openLocalhost: (url: string) => ipcRenderer.invoke('browser:open-localhost', url),
   setBrowserVisible: (visible: boolean) => ipcRenderer.invoke('browser:set-visible', visible),
+  syncBrowserBounds: (bounds: { y: number; height: number }) => ipcRenderer.send('browser:sync-bounds', bounds),
   setSplitMode: (enabled: boolean, providers?: string[]) => ipcRenderer.invoke('browser:set-split', enabled, providers),
   addCustomProvider: (label: string, url: string) => ipcRenderer.invoke('provider:add', label, url),
   removeCustomProvider: (id: string) => ipcRenderer.invoke('provider:remove', id),
@@ -36,6 +38,8 @@ const api = {
   launchInsync: (mode?: 'bundled' | 'live') => ipcRenderer.invoke('launcher:launch-insync', mode),
   closeInsync: () => ipcRenderer.invoke('launcher:close-insync'),
   getInsyncStatus: () => ipcRenderer.invoke('launcher:insync-status'),
+  installApp: (appId: 'wisp-desktop' | 'insync-docs') => ipcRenderer.invoke('launcher:install-app', appId),
+  uninstallApp: (appId: 'wisp-desktop' | 'insync-docs') => ipcRenderer.invoke('launcher:uninstall-app', appId),
   startInsyncBackend: () => ipcRenderer.invoke('insync-backend:start'),
   stopInsyncBackend: () => ipcRenderer.invoke('insync-backend:stop'),
   getInsyncBackendStatus: () => ipcRenderer.invoke('insync-backend:status'),
@@ -43,6 +47,13 @@ const api = {
   openPath: (targetPath: string) => ipcRenderer.invoke('shell:open-path', targetPath),
   focusLauncher: () => ipcRenderer.invoke('launcher:focus'),
   openExternal: (url: string) => ipcRenderer.invoke('shell:open-external', url),
+  onScreenshotTaken: (callback: () => void) => {
+    const listener = () => callback()
+    ipcRenderer.on('screenshot-taken', listener)
+    return () => {
+      ipcRenderer.off('screenshot-taken', listener)
+    }
+  },
   on: (event: string, callback: (...args: unknown[]) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, ...args: unknown[]) => callback(...args)
     ipcRenderer.on(event, listener)

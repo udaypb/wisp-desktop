@@ -11,6 +11,7 @@ type EventName =
   | 'click-through-changed'
   | 'trigger-take-screenshot'
   | 'trigger-take-screenshot-current'
+  | 'screenshot-taken'
   | 'delete-last-screenshot'
   | 'trigger-process-screenshots'
   | 'toggle-mic'
@@ -36,6 +37,7 @@ const api = {
   openService: (service: ServiceId) => ipcRenderer.invoke('browser:open-service', service) as Promise<void>,
   openLocalhost: (url: string) => ipcRenderer.invoke('browser:open-localhost', url) as Promise<void>,
   setBrowserVisible: (visible: boolean) => ipcRenderer.invoke('browser:set-visible', visible) as Promise<void>,
+  syncBrowserBounds: (bounds: { y: number; height: number }) => ipcRenderer.send('browser:sync-bounds', bounds),
   setSplitMode: (enabled: boolean, providers?: ServiceId[]) => ipcRenderer.invoke('browser:set-split', enabled, providers) as Promise<void>,
   addCustomProvider: (label: string, url: string) => ipcRenderer.invoke('provider:add', label, url) as Promise<WispSettings>,
   removeCustomProvider: (id: string) => ipcRenderer.invoke('provider:remove', id) as Promise<WispSettings>,
@@ -67,6 +69,8 @@ const api = {
   launchInsync: (mode?: 'bundled' | 'live') => ipcRenderer.invoke('launcher:launch-insync', mode) as Promise<{ running: boolean; mode: 'bundled' | 'live' }>,
   closeInsync: () => ipcRenderer.invoke('launcher:close-insync') as Promise<{ running: boolean; mode: 'bundled' | 'live' }>,
   getInsyncStatus: () => ipcRenderer.invoke('launcher:insync-status') as Promise<{ running: boolean; mode: 'bundled' | 'live' }>,
+  installApp: (appId: 'wisp-desktop' | 'insync-docs') => ipcRenderer.invoke('launcher:install-app', appId) as Promise<WispSettings>,
+  uninstallApp: (appId: 'wisp-desktop' | 'insync-docs') => ipcRenderer.invoke('launcher:uninstall-app', appId) as Promise<WispSettings>,
   startInsyncBackend: () => ipcRenderer.invoke('insync-backend:start') as Promise<import('./insyncBackend.js').InsyncBackendStatus>,
   stopInsyncBackend: () => ipcRenderer.invoke('insync-backend:stop') as Promise<import('./insyncBackend.js').InsyncBackendStatus>,
   getInsyncBackendStatus: () => ipcRenderer.invoke('insync-backend:status') as Promise<import('./insyncBackend.js').InsyncBackendStatus>,
@@ -74,6 +78,13 @@ const api = {
   openPath: (targetPath: string) => ipcRenderer.invoke('shell:open-path', targetPath) as Promise<string>,
   focusLauncher: () => ipcRenderer.invoke('launcher:focus') as Promise<void>,
   openExternal: (url: string) => ipcRenderer.invoke('shell:open-external', url) as Promise<void>,
+  onScreenshotTaken: (callback: () => void) => {
+    const listener = () => callback()
+    ipcRenderer.on('screenshot-taken', listener)
+    return () => {
+      ipcRenderer.off('screenshot-taken', listener)
+    }
+  },
   on: (event: EventName, callback: (...args: unknown[]) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, ...args: unknown[]) => callback(...args)
     ipcRenderer.on(event, listener)

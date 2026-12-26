@@ -12,6 +12,7 @@ import {
   Columns2,
   Copy,
   LayoutGrid,
+  MousePointerClick,
   SlidersHorizontal,
   Smartphone,
   X,
@@ -32,7 +33,7 @@ const DEFAULT_PROVIDERS: Array<{ id: ServiceId; label: string }> = [
 export default function App() {
   if (!window.wisp) {
     return (
-      <div className="grid h-full place-items-center bg-red-950 p-4 text-center text-sm text-white">
+      <div className="wisp-window grid h-full place-items-center rounded-xl border border-wisp-border p-4 text-center text-sm text-wisp-text">
         Wisp preload API is unavailable. Restart Electron with npm run dev.
       </div>
     )
@@ -40,10 +41,16 @@ export default function App() {
 
   const { settings, updateSettings } = useSettings()
   const [activePane, setActivePane] = useState<ActivePane>('chatgpt')
-  const audio = useAudio(settings?.defaultService, activePane !== 'codex')
+  const hasInitializedPaneRef = useRef(false)
+  const optimisticService = activePane === 'codex' ? settings?.defaultService : activePane
+  const audio = useAudio(optimisticService, activePane !== 'codex')
   const activePaneRef = useRef<ActivePane>('chatgpt')
   const codexOnRef = useRef(false)
   const codexPendingRef = useRef(false)
+  const captureTimerRef = useRef<number | null>(null)
+  const splitMenuRef = useRef<HTMLDivElement | null>(null)
+  const remoteMenuRef = useRef<HTMLDivElement | null>(null)
+
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [shotPending, setShotPending] = useState(false)
   const [shotCurrentPending, setShotCurrentPending] = useState(false)
@@ -58,26 +65,93 @@ export default function App() {
   const [codexOn, setCodexOn] = useState(false)
   const [codexPending, setCodexPending] = useState(false)
   const [whisperTranscript, setWhisperTranscript] = useState('')
+  const [clickThrough, setClickThrough] = useState(false)
+  const [capturePulse, setCapturePulse] = useState(false)
+
+  useEffect(() => {
+    if (settings?.defaultService && !hasInitializedPaneRef.current) {
+      hasInitializedPaneRef.current = true
+      setActivePane(settings.defaultService)
+    }
+  }, [settings?.defaultService])
 
   useEffect(() => {
     activePaneRef.current = activePane
     void window.wisp.setCodexActive(activePane === 'codex')
   }, [activePane])
 
+  const overlayCoversBrowser =
+    activePane === 'codex' || settingsOpen || addProviderOpen || splitMenuOpen || remoteMenuOpen
+
+  useEffect(() => {
+    if (!settings) return
+    void window.wisp.setBrowserVisible(!overlayCoversBrowser)
+  }, [overlayCoversBrowser, settings])
+
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key !== 'Escape') return
+      if (settingsOpen) {
+        e.preventDefault()
+        setSettingsOpen(false)
+      } else if (addProviderOpen) {
+        e.preventDefault()
+        setAddProviderOpen(false)
+      } else if (splitMenuOpen) {
+        e.preventDefault()
+        setSplitMenuOpen(false)
+      } else if (remoteMenuOpen) {
+        e.preventDefault()
+        setRemoteMenuOpen(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [settingsOpen, addProviderOpen, splitMenuOpen, remoteMenuOpen])
+
+  useEffect(() => {
+    if (!splitMenuOpen && !remoteMenuOpen) return
+    function onPointerDown(e: MouseEvent) {
+      const target = e.target as Node | null
+      if (!target) return
+      if (splitMenuOpen && splitMenuRef.current && !splitMenuRef.current.contains(target)) {
+        setSplitMenuOpen(false)
+      }
+      if (remoteMenuOpen && remoteMenuRef.current && !remoteMenuRef.current.contains(target)) {
+        setRemoteMenuOpen(false)
+      }
+    }
+    window.addEventListener('mousedown', onPointerDown)
+    return () => window.removeEventListener('mousedown', onPointerDown)
+  }, [splitMenuOpen, remoteMenuOpen])
+
   useEffect(() => {
     void window.wisp.getRemoteInfo().then(setRemoteInfo)
     const offRemote = window.wisp.on('remote-status', (info) => setRemoteInfo(info as RemoteInfo))
     const offOpen = window.wisp.on('open-settings', () => setSettingsOpen(true))
     const offService = window.wisp.on('remote-service-changed', (service) => {
+      hasInitializedPaneRef.current = true
       setActivePane(service as ServiceId)
-      void window.wisp.setBrowserVisible(true)
       void window.wisp.setCodexActive(false)
       void updateSettings({ defaultService: service as ServiceId })
     })
     const offOpenCodex = window.wisp.on('remote-open-codex', () => {
+      hasInitializedPaneRef.current = true
       setActivePane('codex')
       void window.wisp.setCodexActive(true)
-      void window.wisp.setBrowserVisible(false)
+    })
+    const offClickThrough = window.wisp.on('click-through-changed', (enabled) => {
+      setClickThrough(Boolean(enabled))
+    })
+    const offScreenshotTaken = window.wisp.onScreenshotTaken(() => {
+      setCapturePulse(true)
+      if (captureTimerRef.current !== null) {
+        window.clearTimeout(captureTimerRef.current)
+      }
+      captureTimerRef.current = window.setTimeout(() => {
+        setCapturePulse(false)
+        captureTimerRef.current = null
+      }, 900)
     })
     const offShot = window.wisp.on('trigger-take-screenshot', () => void takeScreenshot())
     const offShotCurrent = window.wisp.on('trigger-take-screenshot-current', () => void takeScreenshotCurrent())
@@ -97,16 +171,25 @@ export default function App() {
       offOpen()
       offService()
       offOpenCodex()
+      offClickThrough()
+      offScreenshotTaken()
       offShot()
       offShotCurrent()
       offMic()
       offMicCurrent()
       offTranscript()
+      if (captureTimerRef.current !== null) {
+        window.clearTimeout(captureTimerRef.current)
+      }
     }
   }, [updateSettings])
 
   if (!settings) {
-    return <div className="grid h-full place-items-center bg-[#09090b]/80 text-xs text-zinc-400">Loading Wisp</div>
+    return (
+      <div className="wisp-window grid h-full w-full place-items-center rounded-xl border border-wisp-border text-xs text-wisp-text-muted">
+        Loading Wisp…
+      </div>
+    )
   }
 
   const allProviders = [
@@ -119,19 +202,23 @@ export default function App() {
       : (['chatgpt', 'gemini'] as ServiceId[])
 
   async function changeService(service: ServiceId) {
+    hasInitializedPaneRef.current = true
     setActivePane(service)
     await window.wisp.setCodexActive(false)
-    await window.wisp.setBrowserVisible(true)
     await updateSettings({ defaultService: service })
   }
 
   async function openCodex() {
+    hasInitializedPaneRef.current = true
     setActivePane('codex')
     await window.wisp.setCodexActive(true)
-    await window.wisp.setBrowserVisible(false)
   }
 
   async function patchSettings(patch: Partial<SettingsType>) {
+    if (patch.defaultService !== undefined) {
+      hasInitializedPaneRef.current = true
+      setActivePane(patch.defaultService === 'codex' ? 'chatgpt' : patch.defaultService)
+    }
     await updateSettings(patch)
   }
 
@@ -150,9 +237,9 @@ export default function App() {
     const next = !splitActive
     setSplitActive(next)
     if (next && activePane === 'codex') {
+      hasInitializedPaneRef.current = true
       setActivePane(splitProviders[0])
       await window.wisp.setCodexActive(false)
-      await window.wisp.setBrowserVisible(true)
     }
     await window.wisp.setSplitMode(next, splitProviders)
   }
@@ -180,9 +267,9 @@ export default function App() {
       customProviders: updated.customProviders,
       defaultService: updated.defaultService,
     })
+    hasInitializedPaneRef.current = true
     setActivePane(updated.defaultService)
     await window.wisp.setCodexActive(false)
-    await window.wisp.setBrowserVisible(true)
     setNewProviderName('')
     setNewProviderUrl('')
     setAddProviderOpen(false)
@@ -233,53 +320,90 @@ export default function App() {
   }
 
   return (
-    <div className="relative flex h-full min-h-0 flex-col overflow-hidden rounded-lg border border-white/15 bg-[#09090b]/90 text-zinc-100 shadow-2xl backdrop-blur-xl">
-      {/* Minimalist Studio Header (38px) */}
-      <div className="drag-region flex h-[38px] shrink-0 cursor-move items-center gap-2 border-b border-white/10 bg-[#0b0b0e]/95 px-2.5">
-        <div className="flex items-center gap-1.5">
-          <span className="h-2 w-2 rounded-full bg-indigo-400" />
-          <span className="font-mono text-[11px] font-bold tracking-[0.14em] text-white">WISP</span>
+    <div className="wisp-window relative flex h-full min-h-0 w-full flex-col overflow-hidden rounded-xl border border-wisp-border">
+      {/* Native Frosted Header (38px) */}
+      <header className="wisp-glass-chrome drag-region flex h-[38px] shrink-0 cursor-move items-center gap-1 border-b border-wisp-border px-1.5 min-[460px]:px-2">
+        <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden min-[460px]:gap-1">
+          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-wisp-accent" aria-hidden="true" />
+          <span className="shrink-0 font-mono text-[9.5px] font-bold tracking-[0.06em] text-wisp-text min-[460px]:text-[10px] min-[460px]:tracking-[0.1em]">
+            WISP
+          </span>
           {splitActive ? (
-            <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-indigo-300">
-              {splitProviders.length}× SPLIT
+            <span
+              title={`${splitProviders.length}× Split view active`}
+              className="shrink-0 rounded-full bg-wisp-accent-soft px-1 py-0.5 font-mono text-[9px] font-semibold text-wisp-accent min-[460px]:px-1.5 min-[460px]:text-[9.5px]"
+            >
+              {splitProviders.length}×<span className="hidden min-[480px]:inline"> SPLIT</span>
+            </span>
+          ) : null}
+          {clickThrough ? (
+            <span
+              title="Click-through active · Press ⌥⌘C to interact"
+              className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-amber-500/35 bg-amber-500/15 px-1 py-0.5 text-[9px] font-medium text-amber-900 dark:text-amber-300 min-[460px]:px-1.5 min-[460px]:text-[9.5px]"
+            >
+              <MousePointerClick size={9} className="hidden shrink-0 min-[460px]:block" />
+              <span>Click-Thru</span>
+            </span>
+          ) : null}
+          {capturePulse ? (
+            <span
+              title="Screenshot captured"
+              className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-emerald-500/35 bg-emerald-500/15 px-1 py-0.5 text-[9px] font-medium text-emerald-800 dark:text-emerald-300 min-[460px]:px-1.5 min-[460px]:text-[9.5px]"
+            >
+              <Check size={9} className="hidden shrink-0 min-[460px]:block" />
+              <span>Captured</span>
             </span>
           ) : null}
         </div>
 
-        <div className="ml-auto flex items-center gap-1">
+        <div className="no-drag flex shrink-0 items-center gap-0.5">
           {/* Split Panes Toggle + Selector */}
-          <div className="no-drag relative flex items-center">
+          <div ref={splitMenuRef} className="relative flex items-center">
             <button
-              title="Toggle split view"
-              onClick={toggleSplit}
-              className={`grid h-[26px] w-[26px] place-items-center rounded-l transition ${
+              type="button"
+              title={splitActive ? 'Disable split panes' : 'Enable split panes'}
+              aria-label={splitActive ? 'Disable split panes' : 'Enable split panes'}
+              aria-pressed={splitActive}
+              onClick={() => void toggleSplit()}
+              className={`wisp-transition wisp-pressable grid h-7 w-7 place-items-center rounded-l-md border ${
                 splitActive
-                  ? 'bg-indigo-500/25 text-indigo-200 ring-1 ring-indigo-400/40'
-                  : 'bg-white/[0.06] text-zinc-300 hover:bg-white/12 hover:text-white'
+                  ? 'border-wisp-accent/40 bg-wisp-accent-soft text-wisp-accent'
+                  : 'border-wisp-border bg-wisp-surface text-wisp-text-secondary hover:bg-wisp-hover hover:text-wisp-text'
               }`}
             >
-              <Columns2 size={12} />
+              <Columns2 size={13} />
             </button>
             <button
+              type="button"
               title="Configure split panes"
+              aria-label="Configure split panes"
+              aria-expanded={splitMenuOpen}
               onClick={() => {
                 setRemoteMenuOpen(false)
                 setSplitMenuOpen((prev) => !prev)
               }}
-              className={`grid h-[26px] w-4 place-items-center rounded-r border-l border-white/10 transition ${
+              className={`wisp-transition wisp-pressable grid h-7 w-4 place-items-center rounded-r-md border border-l-0 ${
                 splitMenuOpen
-                  ? 'bg-white/20 text-white'
-                  : 'bg-white/[0.06] text-zinc-400 hover:bg-white/12 hover:text-white'
+                  ? 'border-wisp-border-strong bg-wisp-active text-wisp-text'
+                  : 'border-wisp-border bg-wisp-surface text-wisp-text-muted hover:bg-wisp-hover hover:text-wisp-text'
               }`}
             >
               <ChevronDown size={10} />
             </button>
 
             {splitMenuOpen ? (
-              <div className="absolute right-0 top-8 z-30 w-48 rounded-md border border-white/15 bg-[#121216] p-2 shadow-2xl">
-                <div className="mb-1.5 flex items-center justify-between">
-                  <span className="font-mono text-[9px] tracking-wider text-zinc-400">SPLIT PANES (2–3)</span>
-                  <button onClick={() => setSplitMenuOpen(false)} className="text-zinc-500 hover:text-white">
+              <div className="wisp-glass-popover absolute right-0 top-8 z-30 max-h-[calc(100vh-96px)] w-52 overflow-y-auto rounded-lg p-2.5">
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <span className="font-mono text-[10px] font-semibold tracking-wider text-wisp-text-muted">
+                    SPLIT PANES (2–3)
+                  </span>
+                  <button
+                    type="button"
+                    title="Close split panes menu"
+                    aria-label="Close split panes menu"
+                    onClick={() => setSplitMenuOpen(false)}
+                    className="wisp-btn-subtle grid h-5 w-5 place-items-center rounded"
+                  >
                     <X size={11} />
                   </button>
                 </div>
@@ -288,14 +412,17 @@ export default function App() {
                     const selected = splitProviders.includes(p.id)
                     return (
                       <button
+                        type="button"
                         key={p.id}
                         onClick={() => void toggleSplitProvider(p.id)}
-                        className={`flex w-full items-center justify-between rounded px-2 py-1 text-left text-[11px] transition ${
-                          selected ? 'bg-indigo-500/20 text-indigo-200' : 'text-zinc-300 hover:bg-white/10'
+                        className={`wisp-transition wisp-pressable flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-xs ${
+                          selected
+                            ? 'bg-wisp-accent-soft font-medium text-wisp-accent'
+                            : 'text-wisp-text-secondary hover:bg-wisp-hover hover:text-wisp-text'
                         }`}
                       >
                         <span className="truncate">{p.label}</span>
-                        {selected ? <Check size={11} className="text-indigo-300" /> : null}
+                        {selected ? <Check size={12} className="shrink-0 text-wisp-accent" /> : null}
                       </button>
                     )
                   })}
@@ -305,27 +432,38 @@ export default function App() {
           </div>
 
           {/* Mobile Remote Popover */}
-          <div className="no-drag relative">
+          <div ref={remoteMenuRef} className="relative">
             <button
+              type="button"
               title="Mobile remote control"
+              aria-label="Mobile remote control"
+              aria-expanded={remoteMenuOpen}
               onClick={() => {
                 setSplitMenuOpen(false)
                 setRemoteMenuOpen((prev) => !prev)
               }}
-              className={`grid h-[26px] w-[26px] place-items-center rounded transition ${
+              className={`wisp-transition wisp-pressable grid h-7 w-7 place-items-center rounded-md border ${
                 remoteMenuOpen
-                  ? 'bg-emerald-500/25 text-emerald-200'
-                  : 'bg-white/[0.06] text-zinc-300 hover:bg-white/12 hover:text-white'
+                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-800 dark:text-emerald-300'
+                  : 'border-wisp-border bg-wisp-surface text-wisp-text-secondary hover:bg-wisp-hover hover:text-wisp-text'
               }`}
             >
-              <Smartphone size={12} />
+              <Smartphone size={13} />
             </button>
 
             {remoteMenuOpen ? (
-              <div className="absolute right-0 top-8 z-30 w-64 rounded-md border border-white/15 bg-[#121216] p-2.5 shadow-2xl">
-                <div className="mb-1.5 flex items-center justify-between">
-                  <span className="font-mono text-[9px] tracking-wider text-emerald-300">MOBILE REMOTE</span>
-                  <button onClick={() => setRemoteMenuOpen(false)} className="text-zinc-500 hover:text-white">
+              <div className="wisp-glass-popover absolute right-0 top-8 z-30 max-h-[calc(100vh-96px)] w-64 overflow-y-auto rounded-lg p-2.5">
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <span className="font-mono text-[10px] font-semibold tracking-wider text-emerald-800 dark:text-emerald-300">
+                    MOBILE REMOTE
+                  </span>
+                  <button
+                    type="button"
+                    title="Close mobile remote menu"
+                    aria-label="Close mobile remote menu"
+                    onClick={() => setRemoteMenuOpen(false)}
+                    className="wisp-btn-subtle grid h-5 w-5 place-items-center rounded"
+                  >
                     <X size={11} />
                   </button>
                 </div>
@@ -333,65 +471,84 @@ export default function App() {
                   <div className="space-y-1.5">
                     {remoteInfo.urls.map((url) => (
                       <button
+                        type="button"
                         key={url}
+                        title={copiedRemote === url ? 'Copied remote URL' : `Copy ${url}`}
+                        aria-label={`Copy remote URL ${url}`}
                         onClick={() => copyRemoteUrl(url)}
-                        className="flex w-full items-center justify-between gap-2 rounded border border-white/10 bg-[#0b0b0e] px-2 py-1.5 text-left text-[10px] text-zinc-200 hover:border-white/25"
+                        className="wisp-input wisp-transition wisp-pressable flex w-full items-center justify-between gap-2 px-2 py-1.5 text-left text-[11px] text-wisp-text hover:border-wisp-border-strong"
                       >
-                        <span className="truncate">{url}</span>
+                        <span className="truncate font-mono text-[10px]">{url}</span>
                         {copiedRemote === url ? (
-                          <Check size={11} className="shrink-0 text-emerald-400" />
+                          <span className="inline-flex shrink-0 items-center gap-0.5 text-[10px] font-medium text-emerald-800 dark:text-emerald-300">
+                            <Check size={11} />
+                            Copied
+                          </span>
                         ) : (
-                          <Copy size={11} className="shrink-0 text-zinc-400" />
+                          <Copy size={11} className="shrink-0 text-wisp-text-muted" />
                         )}
                       </button>
                     ))}
                   </div>
                 ) : (
-                  <div className="text-[11px] text-zinc-500">Starting remote tunnel…</div>
+                  <div className="text-[11px] text-wisp-text-muted">Starting remote tunnel…</div>
                 )}
               </div>
             ) : null}
           </div>
 
           <button
-            title="Screenshot → current tab"
-            onClick={takeScreenshotCurrent}
+            type="button"
+            title="Screenshot → current tab (⌥⌘J)"
+            aria-label="Screenshot to current tab"
+            onClick={() => void takeScreenshotCurrent()}
             disabled={shotCurrentPending || shotPending}
-            className="no-drag grid h-[26px] w-[26px] place-items-center rounded bg-white/[0.06] text-zinc-300 transition hover:bg-white/12 hover:text-white disabled:opacity-40"
+            className="wisp-transition wisp-pressable grid h-7 w-7 place-items-center rounded-md border border-wisp-border bg-wisp-surface text-wisp-text-secondary hover:bg-wisp-hover hover:text-wisp-text disabled:cursor-not-allowed disabled:opacity-40"
           >
-            <CameraOff size={12} className={shotCurrentPending ? 'animate-pulse' : ''} />
+            <CameraOff size={13} className={shotCurrentPending ? 'animate-pulse text-wisp-accent' : ''} />
           </button>
 
           <button
-            title="Screenshot → all tabs (Option+Cmd+H)"
-            onClick={takeScreenshot}
+            type="button"
+            title="Screenshot → all tabs (⌥⌘H)"
+            aria-label="Screenshot to all tabs"
+            onClick={() => void takeScreenshot()}
             disabled={shotPending}
-            className="no-drag grid h-[26px] w-[26px] place-items-center rounded bg-white/[0.06] text-zinc-300 transition hover:bg-white/12 hover:text-white disabled:opacity-40"
+            className="wisp-transition wisp-pressable grid h-7 w-7 place-items-center rounded-md border border-wisp-border bg-wisp-surface text-wisp-text-secondary hover:bg-wisp-hover hover:text-wisp-text disabled:cursor-not-allowed disabled:opacity-40"
           >
-            <Camera size={12} className={shotPending ? 'animate-pulse' : ''} />
+            <Camera size={13} className={shotPending ? 'animate-pulse text-wisp-accent' : ''} />
           </button>
 
           <button
+            type="button"
             title="Wisp Suite Launcher"
+            aria-label="Open Wisp Suite Launcher"
             onClick={() => void window.wisp.focusLauncher()}
-            className="no-drag grid h-[26px] w-[26px] place-items-center rounded bg-white/[0.06] text-zinc-300 transition hover:bg-white/12 hover:text-white"
+            className="wisp-transition wisp-pressable grid h-7 w-7 place-items-center rounded-md border border-wisp-border bg-wisp-surface text-wisp-text-secondary hover:bg-wisp-hover hover:text-wisp-text"
           >
-            <LayoutGrid size={12} />
+            <LayoutGrid size={13} />
           </button>
 
           <button
-            title="Settings (Option+Cmd+,)"
+            type="button"
+            title="Settings (⌥⌘,)"
+            aria-label="Open settings"
+            aria-expanded={settingsOpen}
             onClick={() => setSettingsOpen(true)}
-            className="no-drag grid h-[26px] w-[26px] place-items-center rounded bg-white/[0.06] text-zinc-300 transition hover:bg-white/12 hover:text-white"
+            className={`wisp-transition wisp-pressable grid h-7 w-7 place-items-center rounded-md border ${
+              settingsOpen
+                ? 'border-wisp-accent/40 bg-wisp-accent-soft text-wisp-accent'
+                : 'border-wisp-border bg-wisp-surface text-wisp-text-secondary hover:bg-wisp-hover hover:text-wisp-text'
+            }`}
           >
-            <SlidersHorizontal size={12} />
+            <SlidersHorizontal size={13} />
           </button>
         </div>
-      </div>
+      </header>
 
-      {/* Minimalist Provider Strip (38px) */}
+      {/* Provider Tab Strip (38px) */}
       <BrowserPane
-        active={settings.defaultService}
+        active={activePane === 'codex' ? settings.defaultService : activePane}
         onChange={changeService}
         customProviders={settings.customProviders}
         onAddProvider={() => setAddProviderOpen(true)}
@@ -410,7 +567,7 @@ export default function App() {
         </div>
       </div>
 
-      {/* Streamlined Bottom Dock (44px) */}
+      {/* Bottom Audio / Transcript Dock (44px) */}
       {activePane === 'codex' ? (
         <AudioControls
           on={codexOn}
@@ -436,55 +593,52 @@ export default function App() {
       {/* Add Custom Provider Modal */}
       {addProviderOpen ? (
         <div
-          className="absolute inset-0 z-30 grid place-items-center bg-black/75 p-4 backdrop-blur-sm"
+          className="absolute inset-0 z-30 grid place-items-center bg-black/30 p-4 dark:bg-black/55"
           onClick={() => setAddProviderOpen(false)}
         >
           <form
             onSubmit={(e) => void handleAddProvider(e)}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-xs rounded-md border border-white/15 bg-[#111115] p-4 shadow-2xl"
+            className="wisp-glass-modal w-full max-w-xs rounded-xl p-4"
           >
-            <div className="mb-3 flex items-center justify-between">
-              <span className="font-mono text-[11px] font-bold tracking-wider text-white">
-                ADD CUSTOM PROVIDER
-              </span>
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold tracking-tight text-wisp-text">Add Custom Provider</span>
               <button
                 type="button"
+                title="Close modal"
+                aria-label="Close add custom provider modal"
                 onClick={() => setAddProviderOpen(false)}
-                className="text-zinc-400 hover:text-white"
+                className="wisp-btn-subtle grid h-6 w-6 place-items-center rounded-md"
               >
-                <X size={14} />
+                <X size={13} />
               </button>
             </div>
-            <div className="space-y-2.5 text-xs">
+            <div className="space-y-3 text-xs">
               <label className="block">
-                <span className="mb-1 block font-mono text-[10px] text-zinc-400">NAME</span>
+                <span className="mb-1 block text-[11px] font-medium text-wisp-text-secondary">Name</span>
                 <input
                   type="text"
                   required
                   placeholder="e.g. Grok, DeepSeek, Ollama"
                   value={newProviderName}
                   onChange={(e) => setNewProviderName(e.target.value)}
-                  className="h-8 w-full rounded border border-white/10 bg-[#0b0b0e] px-2.5 text-white outline-none focus:border-indigo-400"
+                  className="wisp-input h-8 w-full px-2.5 text-xs"
                 />
               </label>
               <label className="block">
-                <span className="mb-1 block font-mono text-[10px] text-zinc-400">URL</span>
+                <span className="mb-1 block text-[11px] font-medium text-wisp-text-secondary">URL</span>
                 <input
                   type="text"
                   required
                   placeholder="https://grok.com"
                   value={newProviderUrl}
                   onChange={(e) => setNewProviderUrl(e.target.value)}
-                  className="h-8 w-full rounded border border-white/10 bg-[#0b0b0e] px-2.5 text-white outline-none focus:border-indigo-400"
+                  className="wisp-input h-8 w-full px-2.5 text-xs"
                 />
               </label>
             </div>
-            <button
-              type="submit"
-              className="mt-4 h-8 w-full rounded bg-white font-mono text-[11px] font-bold tracking-wider text-zinc-950 transition hover:bg-zinc-200"
-            >
-              ADD PROVIDER
+            <button type="submit" className="wisp-btn-primary mt-4 h-8 w-full text-xs">
+              Add Provider
             </button>
           </form>
         </div>

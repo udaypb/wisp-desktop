@@ -2,8 +2,8 @@ import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { app, BrowserWindow, shell } from 'electron'
-import { startInsyncBackend } from './insyncBackend.js'
+import { app, BrowserWindow, nativeImage, shell } from 'electron'
+import { getPersistedDemoSessionToken, savePersistedDemoSessionToken, startInsyncBackend } from './insyncBackend.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -34,6 +34,9 @@ let currentMode: InsyncMode = 'bundled'
 let cachedDemoToken: string | null = null
 
 async function ensureDemoSessionToken(): Promise<string | null> {
+  if (!cachedDemoToken) {
+    cachedDemoToken = getPersistedDemoSessionToken()
+  }
   if (cachedDemoToken) {
     try {
       const ok = await new Promise<boolean>((resolve) => {
@@ -87,7 +90,10 @@ async function ensureDemoSessionToken(): Promise<string | null> {
       req.on('error', () => resolve(null))
       req.end()
     })
-    if (token) cachedDemoToken = token
+    if (token) {
+      cachedDemoToken = token
+      savePersistedDemoSessionToken(token)
+    }
     return cachedDemoToken
   } catch {
     return null
@@ -178,7 +184,7 @@ async function ensureStaticServer(): Promise<number> {
     const contentType = MIME_TYPES[ext] || 'application/octet-stream'
     if (ext === '.html' && cachedDemoToken) {
       const html = fs.readFileSync(filePath, 'utf-8')
-      const seedScript = `<script>(function(){try{if(!localStorage.getItem('insync_demo_session_token')||localStorage.getItem('insync_auth_mode')!=='demo'){localStorage.setItem('insync_auth_mode','demo');localStorage.setItem('insync_demo_session_token',${JSON.stringify(cachedDemoToken)});}}catch(e){}})();</script>`
+      const seedScript = `<script>(function(){try{if(localStorage.getItem('insync_demo_session_token')!==${JSON.stringify(cachedDemoToken)}||localStorage.getItem('insync_auth_mode')!=='demo'){localStorage.setItem('insync_auth_mode','demo');localStorage.setItem('insync_demo_session_token',${JSON.stringify(cachedDemoToken)});}}catch(e){}})();</script>`
       const injected = html.includes('<head>')
         ? html.replace('<head>', `<head>${seedScript}`)
         : `${seedScript}${html}`
@@ -240,6 +246,13 @@ export async function launchInsyncWindow(
     return status
   }
 
+  const logoPath = path.join(resolveInsyncDir(), 'logo.svg')
+  const icon = fs.existsSync(logoPath)
+    ? nativeImage.createFromDataURL(
+        `data:image/svg+xml;base64,${fs.readFileSync(logoPath).toString('base64')}`,
+      )
+    : undefined
+
   const win = new BrowserWindow({
     width: 1280,
     height: 820,
@@ -247,6 +260,7 @@ export async function launchInsyncWindow(
     minHeight: 640,
     center: true,
     title: 'InSync — Collaborative Document Space',
+    icon,
     backgroundColor: '#09090b',
     webPreferences: {
       partition: 'persist:insync-desktop',

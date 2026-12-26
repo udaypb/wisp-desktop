@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { KeyRound, X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Check, Copy, Eye, EyeOff, Globe, KeyRound, Radio, SlidersHorizontal, Sparkles, X } from 'lucide-react'
 import type { RemoteInfo, Settings as SettingsType, ServiceId } from '../types'
 
 type Props = {
@@ -8,58 +8,149 @@ type Props = {
   onClose: () => void
 }
 
+const SHORTCUTS: Array<{ keys: string; label: string }> = [
+  { keys: '⌥⌘S', label: 'Show / hide Wisp' },
+  { keys: '⌥⌘C', label: 'Toggle click-through' },
+  { keys: '⌥⌘H', label: 'Screenshot → all tabs' },
+  { keys: '⌥⌘J', label: 'Screenshot → active tab' },
+  { keys: '⌥⌘M', label: 'Toggle mic dictation' },
+  { keys: '⌥⌘R', label: 'Reset Wisp state' },
+  { keys: '⌥⌘,', label: 'Open Settings' },
+  { keys: '⌥⌘] / ⌥⌘[', label: 'Opacity up / down' },
+]
+
 export function Settings({ settings, onUpdate, onClose }: Props) {
   const [remote, setRemote] = useState<RemoteInfo | null>(null)
+  const [showApiKey, setShowApiKey] = useState(false)
+  const [copiedUrl, setCopiedUrl] = useState<string | null>(null)
+  const copyTimerRef = useRef<number | null>(null)
 
   useEffect(() => {
     void window.wisp.getRemoteInfo().then(setRemote)
-    return window.wisp.on('remote-status', (info) => setRemote(info as RemoteInfo))
+    const offRemote = window.wisp.on('remote-status', (info) => setRemote(info as RemoteInfo))
+    return () => {
+      offRemote()
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current)
+      }
+    }
   }, [])
 
+  function handleCopyUrl(url: string) {
+    void navigator.clipboard.writeText(url)
+    setCopiedUrl(url)
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current)
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopiedUrl((prev) => (prev === url ? null : prev))
+    }, 1600)
+  }
+
   return (
-    <div className="absolute inset-0 z-20 overflow-y-auto bg-[#09090b]/95 p-3.5 backdrop-blur-xl">
-      <div className="flex items-center gap-2 border-b border-white/10 pb-3">
-        <KeyRound size={15} className="text-indigo-400" />
-        <div className="font-mono text-xs font-bold tracking-[0.14em] text-white">WISP SETTINGS</div>
+    <div
+      role="dialog"
+      aria-label="Wisp Settings"
+      className="absolute inset-0 z-20 flex flex-col overflow-hidden bg-wisp-elevated text-wisp-text"
+    >
+      {/* Sticky Draggable Header */}
+      <div className="drag-region flex h-[38px] shrink-0 items-center gap-2 border-b border-wisp-border bg-wisp-elevated px-3">
+        <KeyRound size={14} className="shrink-0 text-wisp-accent" aria-hidden="true" />
+        <h2 className="truncate font-mono text-xs font-semibold tracking-[0.12em] text-wisp-text">
+          WISP SETTINGS
+        </h2>
         <button
-          title="Close settings"
+          type="button"
+          title="Close Settings (Esc)"
+          aria-label="Close Settings"
           onClick={onClose}
-          className="ml-auto grid h-7 w-7 place-items-center border border-white/10 bg-[#131318] text-zinc-300 hover:border-white/25 hover:text-white"
+          className="no-drag wisp-btn-subtle wisp-transition wisp-pressable ml-auto grid h-7 w-7 shrink-0 place-items-center text-wisp-text-secondary hover:text-wisp-text"
         >
           <X size={14} />
         </button>
       </div>
 
-      <div className="mt-3.5 space-y-3 text-xs">
-        <label className="block">
-          <span className="mb-1 block font-mono text-[10px] tracking-wider text-zinc-400">OPENAI API KEY</span>
-          <input
-            type="password"
-            value={settings.apiKey}
-            onChange={(event) => onUpdate({ apiKey: event.target.value })}
-            className="h-9 w-full border border-white/10 bg-[#111115] px-2.5 text-white outline-none focus:border-indigo-400"
-          />
-        </label>
+      {/* Scrollable Preferences Body */}
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3 text-xs">
+        {/* 1. API & Vision */}
+        <section className="wisp-glass-card space-y-3 rounded-xl p-3">
+          <div className="flex items-center gap-1.5">
+            <Sparkles size={13} className="shrink-0 text-wisp-accent" aria-hidden="true" />
+            <h3 className="text-[11px] font-semibold uppercase tracking-wider text-wisp-text-secondary">
+              API &amp; Vision
+            </h3>
+          </div>
 
-        <div className="grid grid-cols-2 gap-2">
-          <label>
-            <span className="mb-1 block font-mono text-[10px] tracking-wider text-zinc-400">VISION MODEL</span>
+          <p className="text-[11px] leading-relaxed text-wisp-text-muted">
+            Web AI tabs use your own browser login. Your OpenAI API key is only needed for Whisper voice transcription and GPT Vision screenshot analysis.
+          </p>
+
+          <label className="block">
+            <span className="mb-1 block text-[11px] font-medium text-wisp-text-secondary">OpenAI API Key</span>
+            <div className="relative flex items-center">
+              <input
+                type={showApiKey ? 'text' : 'password'}
+                value={settings.apiKey}
+                onChange={(event) => onUpdate({ apiKey: event.target.value })}
+                placeholder="sk-..."
+                aria-label="OpenAI API Key"
+                className="wisp-input h-8 w-full pl-2.5 pr-8 font-mono text-xs"
+              />
+              <button
+                type="button"
+                onClick={() => setShowApiKey((prev) => !prev)}
+                title={showApiKey ? 'Hide OpenAI API key' : 'Show OpenAI API key'}
+                aria-label={showApiKey ? 'Hide OpenAI API key' : 'Show OpenAI API key'}
+                className="wisp-btn-subtle wisp-transition wisp-pressable absolute right-1 grid h-6 w-6 place-items-center text-wisp-text-muted hover:text-wisp-text"
+              >
+                {showApiKey ? <EyeOff size={13} /> : <Eye size={13} />}
+              </button>
+            </div>
+          </label>
+
+          <label className="block">
+            <span className="mb-1 block text-[11px] font-medium text-wisp-text-secondary">Vision Model</span>
             <select
               value={settings.visionModel}
               onChange={(event) => onUpdate({ visionModel: event.target.value as SettingsType['visionModel'] })}
-              className="h-9 w-full border border-white/10 bg-[#111115] px-2 text-white outline-none focus:border-indigo-400"
+              aria-label="Vision Model"
+              className="wisp-input h-8 w-full px-2 text-xs"
             >
-              <option value="gpt-4o">GPT-4o</option>
-              <option value="gpt-4o-mini">GPT-4o mini</option>
+              <option value="gpt-4o">GPT-4o (High accuracy)</option>
+              <option value="gpt-4o-mini">GPT-4o mini (Faster, lower cost)</option>
             </select>
           </label>
 
-          <label>
-            <span className="mb-1 block font-mono text-[10px] tracking-wider text-zinc-400">DEFAULT SERVICE</span>
+          <label className="block">
+            <span className="mb-1 block text-[11px] font-medium text-wisp-text-secondary">
+              Custom Vision Prompt
+            </span>
+            <textarea
+              value={settings.customVisionPrompt}
+              onChange={(event) => onUpdate({ customVisionPrompt: event.target.value })}
+              placeholder="Optional instructions used when analyzing captured screenshots…"
+              aria-label="Custom Vision Prompt"
+              className="wisp-input h-20 w-full resize-y p-2.5 text-xs leading-relaxed"
+            />
+          </label>
+        </section>
+
+        {/* 2. Window & Behavior */}
+        <section className="wisp-glass-card space-y-3 rounded-xl p-3">
+          <div className="flex items-center gap-1.5">
+            <SlidersHorizontal size={13} className="shrink-0 text-wisp-accent" aria-hidden="true" />
+            <h3 className="text-[11px] font-semibold uppercase tracking-wider text-wisp-text-secondary">
+              Window &amp; Behavior
+            </h3>
+          </div>
+
+          <label className="block">
+            <span className="mb-1 block text-[11px] font-medium text-wisp-text-secondary">Default Service</span>
             <select
               value={settings.defaultService}
               onChange={(event) => onUpdate({ defaultService: event.target.value as ServiceId })}
-              className="h-9 w-full border border-white/10 bg-[#111115] px-2 text-white outline-none focus:border-indigo-400"
+              aria-label="Default Service"
+              className="wisp-input h-8 w-full px-2 text-xs"
             >
               <option value="chatgpt">ChatGPT</option>
               <option value="claude">Claude</option>
@@ -72,71 +163,133 @@ export function Settings({ settings, onUpdate, onClose }: Props) {
               ))}
             </select>
           </label>
-        </div>
 
-        <label className="block">
-          <span className="mb-1 flex items-center justify-between font-mono text-[10px] tracking-wider text-zinc-400">
-            <span>OPACITY</span>
-            <span>{Math.round(settings.opacity * 100)}%</span>
-          </span>
-          <input
-            type="range"
-            min="0.1"
-            max="1"
-            step="0.01"
-            value={settings.opacity}
-            onChange={(event) => onUpdate({ opacity: Number(event.target.value) })}
-            className="w-full accent-indigo-400"
-          />
-        </label>
+          <label className="block">
+            <span className="mb-1.5 flex items-center justify-between text-[11px] font-medium text-wisp-text-secondary">
+              <span>Window Opacity</span>
+              <span className="wisp-kbd font-mono text-[10px]">{Math.round(settings.opacity * 100)}%</span>
+            </span>
+            <input
+              type="range"
+              min="0.1"
+              max="1"
+              step="0.01"
+              value={settings.opacity}
+              onChange={(event) => onUpdate({ opacity: Number(event.target.value) })}
+              aria-label="Window Opacity"
+              className="w-full cursor-pointer accent-indigo-500"
+            />
+          </label>
 
-        <label className="flex items-center gap-2 text-zinc-300">
-          <input
-            type="checkbox"
-            checked={settings.autoSendToBrowser}
-            onChange={(event) => onUpdate({ autoSendToBrowser: event.target.checked })}
-            className="accent-indigo-400"
-          />
-          Auto-send Vision result into active AI tab
-        </label>
+          <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-wisp-border bg-wisp-input px-2.5 py-2 text-xs text-wisp-text-secondary hover:border-wisp-border-strong wisp-transition">
+            <input
+              type="checkbox"
+              checked={settings.autoSendToBrowser}
+              onChange={(event) => onUpdate({ autoSendToBrowser: event.target.checked })}
+              className="h-3.5 w-3.5 cursor-pointer rounded accent-indigo-500"
+            />
+            <span>Auto-send Vision result into active AI tab</span>
+          </label>
+        </section>
 
-        <label className="block">
-          <span className="mb-1 block font-mono text-[10px] tracking-wider text-zinc-400">CUSTOM VISION PROMPT</span>
-          <textarea
-            value={settings.customVisionPrompt}
-            onChange={(event) => onUpdate({ customVisionPrompt: event.target.value })}
-            className="h-24 w-full resize-none border border-white/10 bg-[#111115] p-2.5 text-white outline-none focus:border-indigo-400"
-          />
-        </label>
-
-        <div className="border border-white/10 bg-[#111115] p-2.5 text-[11px] leading-5 text-zinc-400">
-          System audio helper uses native ScreenCaptureKit. Build it with <code className="text-zinc-200">npm run build:sck</code>.
-        </div>
-
-        <div className="border border-indigo-400/25 bg-indigo-500/10 p-2.5 text-[11px] leading-5 text-zinc-300">
-          <div className="mb-1 font-mono text-[10px] font-semibold tracking-wider text-indigo-300">
-            REMOTE CONTROL
+        {/* 3. Audio & Remote Control */}
+        <section className="wisp-glass-card space-y-2.5 rounded-xl p-3">
+          <div className="flex items-center gap-1.5">
+            <Radio size={13} className="shrink-0 text-wisp-accent" aria-hidden="true" />
+            <h3 className="text-[11px] font-semibold uppercase tracking-wider text-wisp-text-secondary">
+              Audio &amp; Remote Control
+            </h3>
           </div>
-          {remote?.urls?.length ? (
-            remote.urls.map((url, i) => {
-              const isTunnel = url.includes('trycloudflare.com')
-              const isFirst = i === 0
-              return (
-                <div key={url} className={`break-all ${isTunnel ? 'font-semibold text-emerald-300' : 'text-zinc-300'}`}>
-                  {isTunnel ? '🌐 ' : isFirst ? '★ ' : '  '}
-                  {url}
-                </div>
-              )
-            })
-          ) : (
-            <div className="text-zinc-500">Starting server…</div>
-          )}
-          {remote?.error ? <div className="mt-1 text-rose-300">{remote.error}</div> : null}
-        </div>
 
-        <div className="border border-white/10 bg-[#111115] p-2.5 font-mono text-[10px] leading-5 text-zinc-400">
-          Option+Cmd+H all tabs · Option+Cmd+J current tab · Option+Cmd+C click-through · Option+Cmd+S hide · Option+Cmd+M mic · Option+Cmd+R reset · Option+Cmd+[ / ] opacity
-        </div>
+          <div className="rounded-lg border border-wisp-border bg-wisp-input px-2.5 py-2 text-[11px] leading-relaxed text-wisp-text-secondary">
+            System audio helper uses native ScreenCaptureKit. Build it with{' '}
+            <code className="wisp-kbd">npm run build:sck</code>.
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-[11px] font-medium text-wisp-text-secondary">
+              <span>Remote Control URLs</span>
+              <span className="text-[10px] text-wisp-text-muted">Click to copy</span>
+            </div>
+
+            {remote?.urls?.length ? (
+              <div className="space-y-1.5">
+                {remote.urls.map((url, i) => {
+                  const isTunnel = url.includes('trycloudflare.com')
+                  const isFirst = i === 0
+                  const isCopied = copiedUrl === url
+                  return (
+                    <button
+                      key={url}
+                      type="button"
+                      onClick={() => handleCopyUrl(url)}
+                      title={`Copy ${url}`}
+                      aria-label={`Copy remote URL ${url}`}
+                      className="wisp-transition wisp-pressable flex w-full items-center justify-between gap-2 rounded-lg border border-wisp-border bg-wisp-input px-2.5 py-1.5 text-left text-[11px] hover:border-wisp-border-strong hover:bg-wisp-hover"
+                    >
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        {isTunnel ? (
+                          <Globe size={12} className="shrink-0 text-emerald-500" aria-hidden="true" />
+                        ) : (
+                          <span
+                            className="shrink-0 font-mono text-[10px] text-wisp-accent"
+                            aria-hidden="true"
+                          >
+                            {isFirst ? '★' : '•'}
+                          </span>
+                        )}
+                        <span
+                          className={`truncate font-mono ${
+                            isTunnel ? 'font-semibold text-emerald-600 dark:text-emerald-400' : 'text-wisp-text'
+                          }`}
+                        >
+                          {url}
+                        </span>
+                      </span>
+                      <span className="flex shrink-0 items-center gap-1 text-[10px] text-wisp-text-muted">
+                        {isCopied ? (
+                          <>
+                            <Check size={11} className="text-emerald-500" />
+                            <span className="font-medium text-emerald-600 dark:text-emerald-400">Copied</span>
+                          </>
+                        ) : (
+                          <Copy size={11} />
+                        )}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            ) : (
+              <div className="rounded-lg border border-wisp-border bg-wisp-input px-2.5 py-2 text-[11px] text-wisp-text-muted">
+                Starting server…
+              </div>
+            )}
+            {remote?.error ? (
+              <div className="rounded-md border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-500 dark:text-rose-300">
+                {remote.error}
+              </div>
+            ) : null}
+          </div>
+        </section>
+
+        {/* 4. Keyboard Shortcuts */}
+        <section className="wisp-glass-card space-y-2 rounded-xl p-3">
+          <h3 className="text-[11px] font-semibold uppercase tracking-wider text-wisp-text-secondary">
+            Keyboard Shortcuts
+          </h3>
+          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+            {SHORTCUTS.map((item) => (
+              <div
+                key={item.keys}
+                className="flex items-center justify-between gap-2 rounded-lg border border-wisp-border bg-wisp-input px-2.5 py-1.5"
+              >
+                <span className="truncate text-[11px] text-wisp-text-secondary">{item.label}</span>
+                <kbd className="wisp-kbd shrink-0">{item.keys}</kbd>
+              </div>
+            ))}
+          </div>
+        </section>
       </div>
     </div>
   )

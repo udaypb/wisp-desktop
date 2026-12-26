@@ -28,22 +28,28 @@ export function BrowserPane({
   onOpenCodex,
 }: Props) {
   return (
-    <div className="flex h-[38px] shrink-0 items-center gap-0.5 border-b border-white/10 bg-[#0b0b0e]/95 px-2">
+    <nav
+      aria-label="AI providers"
+      className="wisp-glass-chrome flex h-[38px] shrink-0 items-center gap-1 border-b border-wisp-border px-2"
+    >
       <div className="no-drag no-scrollbar flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
         {BUILTIN_SERVICES.map(({ id, label, icon: Icon }) => {
           const isActive = !codexActive && active === id
           return (
             <button
+              type="button"
               key={id}
-              title={label}
+              title={`Switch to ${label}`}
+              aria-label={`Switch to ${label}`}
+              aria-pressed={isActive}
               onClick={() => onChange(id)}
-              className={`inline-flex h-[30px] shrink-0 items-center gap-1.5 rounded px-2.5 text-[11px] font-medium transition ${
+              className={`wisp-transition wisp-pressable inline-flex h-[30px] shrink-0 items-center gap-1 rounded-md border px-1.5 py-1 text-[11.5px] font-medium min-[460px]:px-2 ${
                 isActive
-                  ? 'bg-white/12 text-white shadow-[inset_0_-2px_0_#818cf8]'
-                  : 'text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-200'
+                  ? 'border-wisp-border-strong bg-wisp-active text-wisp-text shadow-[inset_0_-2px_0_var(--wisp-accent)]'
+                  : 'border-transparent text-wisp-text-secondary hover:bg-wisp-hover hover:text-wisp-text'
               }`}
             >
-              <Icon size={12} className="shrink-0 opacity-80" />
+              <Icon size={11} className={`shrink-0 ${isActive ? 'text-wisp-accent' : 'opacity-80'}`} />
               <span>{label}</span>
             </button>
           )
@@ -54,28 +60,33 @@ export function BrowserPane({
           return (
             <div
               key={provider.id}
-              className={`group inline-flex h-[30px] shrink-0 items-center rounded transition ${
+              className={`group wisp-transition inline-flex h-[30px] shrink-0 items-center rounded-md border ${
                 isActive
-                  ? 'bg-white/12 text-white shadow-[inset_0_-2px_0_#2dd4bf]'
-                  : 'text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-200'
+                  ? 'border-wisp-border-strong bg-wisp-active text-wisp-text shadow-[inset_0_-2px_0_var(--wisp-accent)]'
+                  : 'border-transparent text-wisp-text-secondary hover:bg-wisp-hover hover:text-wisp-text'
               }`}
             >
               <button
+                type="button"
                 title={`${provider.label} (${provider.url})`}
+                aria-label={`Switch to ${provider.label}`}
+                aria-pressed={isActive}
                 onClick={() => onChange(provider.id)}
-                className="inline-flex h-full items-center gap-1.5 pl-2.5 pr-1.5 text-[11px] font-medium"
+                className="wisp-pressable inline-flex h-full items-center gap-1 pl-2 pr-1 text-[11.5px] font-medium"
               >
-                <Globe size={11} className="shrink-0 text-teal-400/80" />
-                <span className="max-w-[78px] truncate">{provider.label}</span>
+                <Globe size={11} className="shrink-0 text-teal-700 dark:text-teal-400" />
+                <span className="max-w-[100px] truncate">{provider.label}</span>
               </button>
               {onRemoveProvider ? (
                 <button
+                  type="button"
                   title={`Remove ${provider.label}`}
+                  aria-label={`Remove ${provider.label}`}
                   onClick={(e) => {
                     e.stopPropagation()
                     onRemoveProvider(provider.id)
                   }}
-                  className="mr-1 hidden h-4 w-4 place-items-center rounded text-zinc-500 hover:bg-white/10 hover:text-rose-300 group-hover:grid"
+                  className="wisp-transition mr-1 grid h-4 w-4 shrink-0 place-items-center rounded text-wisp-text-muted opacity-0 hover:bg-wisp-hover hover:text-rose-600 focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100 dark:hover:text-rose-300"
                 >
                   <X size={10} />
                 </button>
@@ -86,15 +97,18 @@ export function BrowserPane({
 
         {onOpenCodex ? (
           <button
-            title="Codex CLI"
+            type="button"
+            title="Codex CLI terminal"
+            aria-label="Open Codex CLI terminal"
+            aria-pressed={codexActive}
             onClick={onOpenCodex}
-            className={`inline-flex h-[30px] shrink-0 items-center gap-1.5 rounded px-2.5 text-[11px] font-medium transition ${
+            className={`wisp-transition wisp-pressable inline-flex h-[30px] shrink-0 items-center gap-1 rounded-md border px-1.5 py-1 text-[11.5px] font-medium min-[460px]:px-2 ${
               codexActive
-                ? 'bg-white/12 text-white shadow-[inset_0_-2px_0_#818cf8]'
-                : 'text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-200'
+                ? 'border-wisp-border-strong bg-wisp-active text-wisp-text shadow-[inset_0_-2px_0_var(--wisp-accent)]'
+                : 'border-transparent text-wisp-text-secondary hover:bg-wisp-hover hover:text-wisp-text'
             }`}
           >
-            <TerminalSquare size={12} className="shrink-0 opacity-80" />
+            <TerminalSquare size={11} className={`shrink-0 ${codexActive ? 'text-wisp-accent' : 'opacity-80'}`} />
             <span>Codex</span>
           </button>
         ) : null}
@@ -102,13 +116,15 @@ export function BrowserPane({
 
       {onAddProvider ? (
         <button
+          type="button"
           title="Add custom AI provider"
+          aria-label="Add custom AI provider"
           onClick={onAddProvider}
-          className="no-drag ml-1 grid h-7 w-7 shrink-0 place-items-center rounded text-zinc-400 transition hover:bg-white/10 hover:text-white"
+          className="no-drag wisp-btn-subtle wisp-pressable grid h-7 w-7 shrink-0 place-items-center rounded-md"
         >
           <Plus size={13} />
         </button>
       ) : null}
-    </div>
+    </nav>
   )
 }
