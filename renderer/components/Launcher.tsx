@@ -19,7 +19,7 @@ import {
 } from 'lucide-react'
 import type { InsyncBackendStatus } from '../../electron/insyncBackend'
 
-type ProductId = 'wisp-desktop' | 'insync-docs' | 'pdf-craft' | 'graph-craft'
+type ProductId = 'wisp-desktop' | 'insync-docs' | 'pdf-wisp' | 'graph-wisp'
 
 type ProductItem = {
   id: ProductId
@@ -90,7 +90,7 @@ function ProductIcon({ id }: { id: ProductId }) {
     )
   }
 
-  if (id === 'pdf-craft') {
+  if (id === 'pdf-wisp') {
     return (
       <div className="grid h-11 w-11 shrink-0 place-items-center rounded-md border border-sky-400/30 bg-gradient-to-br from-sky-500/25 via-zinc-900 to-cyan-500/15 shadow-inner">
         <svg viewBox="0 0 32 32" className="h-6 w-6" fill="none">
@@ -197,9 +197,9 @@ export function Launcher() {
         installed: true,
       },
       {
-        id: 'pdf-craft',
+        id: 'pdf-wisp',
         prefix: 'PDF',
-        suffix: 'Craft',
+        suffix: 'Wisp',
         accentText: 'text-sky-400',
         subtitle: 'PDF converter & OCR studio',
         versionLabel: 'COMING SOON',
@@ -218,9 +218,9 @@ export function Launcher() {
         ],
       },
       {
-        id: 'graph-craft',
+        id: 'graph-wisp',
         prefix: 'Graph',
-        suffix: 'Craft',
+        suffix: 'Wisp',
         accentText: 'text-orange-400',
         subtitle: 'Document knowledge graph',
         versionLabel: 'COMING SOON',
