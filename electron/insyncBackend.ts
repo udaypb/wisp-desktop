@@ -4,6 +4,9 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
 export type ServiceState = {
   running: boolean
@@ -46,9 +49,15 @@ function pushLog(line: string) {
 }
 
 function resolveRuntimePath(...parts: string[]): string {
-  const base = app.isPackaged
-    ? path.join(process.resourcesPath, 'insync-runtime')
-    : path.join(app.getAppPath(), 'insync-runtime')
+  if (app.isPackaged) {
+    return path.join(process.resourcesPath, 'insync-runtime', ...parts)
+  }
+  const candidates = [
+    path.resolve(__dirname, '../..', 'insync-runtime'),
+    path.join(app.getAppPath(), 'insync-runtime'),
+    path.join(process.cwd(), 'insync-runtime'),
+  ]
+  const base = candidates.find((p) => fs.existsSync(p)) ?? candidates[0]
   return path.join(base, ...parts)
 }
 

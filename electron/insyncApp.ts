@@ -1,8 +1,11 @@
 import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { app, BrowserWindow, shell } from 'electron'
 import { startInsyncBackend } from './insyncBackend.js'
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
 export type InsyncMode = 'bundled' | 'live'
 
@@ -33,7 +36,12 @@ function resolveInsyncDir(): string {
   if (app.isPackaged) {
     return path.join(process.resourcesPath, 'insync-app')
   }
-  return path.join(app.getAppPath(), 'insync-app')
+  const candidates = [
+    path.resolve(__dirname, '../..', 'insync-app'),
+    path.join(app.getAppPath(), 'insync-app'),
+    path.join(process.cwd(), 'insync-app'),
+  ]
+  return candidates.find((p) => fs.existsSync(p)) ?? candidates[0]
 }
 
 function resolveFilePath(rootDir: string, urlPath: string): string | null {

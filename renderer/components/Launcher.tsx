@@ -134,6 +134,7 @@ export function Launcher() {
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid')
   const [openMenuId, setOpenMenuId] = useState<ProductId | null>(null)
   const [previewProduct, setPreviewProduct] = useState<ProductItem | null>(null)
+  const [launchError, setLaunchError] = useState<string | null>(null)
   const [lastChecked, setLastChecked] = useState('Just now')
 
   useEffect(() => {
@@ -266,6 +267,7 @@ export function Launcher() {
     if (launchingId) return
     setLaunchingId(id)
     setOpenMenuId(null)
+    setLaunchError(null)
     try {
       if (id === 'wisp-desktop') {
         const res = await window.wisp.launchWisp()
@@ -275,6 +277,8 @@ export function Launcher() {
         setInsyncRunning(res.running)
         setInsyncMode(res.mode)
       }
+    } catch (err) {
+      setLaunchError(err instanceof Error ? err.message : 'Failed to launch application')
     } finally {
       setLaunchingId(null)
     }
@@ -524,6 +528,15 @@ export function Launcher() {
 
       {/* Main Content */}
       <main className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 py-5">
+        {launchError ? (
+          <div className="mb-4 flex items-center justify-between border border-rose-500/40 bg-rose-500/10 px-4 py-2 text-xs text-rose-200">
+            <span>{launchError}</span>
+            <button onClick={() => setLaunchError(null)} className="text-rose-300 hover:text-white">
+              <X size={14} />
+            </button>
+          </div>
+        ) : null}
+
         {bannerVisible ? (
           <div className="mb-5 flex items-center gap-3 border border-white/10 bg-[#101014] px-4 py-2.5">
             <span className="rounded-sm bg-sky-500 px-2 py-0.5 font-mono text-[10px] font-bold tracking-wider text-zinc-950">
