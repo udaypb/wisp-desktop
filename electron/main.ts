@@ -8,7 +8,7 @@ import { isCodexTerminalRunning, pasteToCodexTerminal, resizeCodexTerminal, send
 import { captureScreen, deleteShotFile } from './screenshot.js'
 import { store, type WispSettings, type ServiceId } from './store.js'
 import { createFloatingWindow, createLauncherWindow } from './windowManager.js'
-import { closeInsyncWindow, getInsyncStatus, launchInsyncWindow, stopInsyncServer, type InsyncMode } from './insyncApp.js'
+import { closeInsyncWindow, getInsyncStatus, launchInsyncWindow, prewarmInsync, stopInsyncServer, type InsyncMode } from './insyncApp.js'
 import { getInsyncBackendStatus, setInsyncBackendStatusListener, startInsyncBackend, stopInsyncBackend } from './insyncBackend.js'
 import { flushLocalTranscript, getLocalTranscript, getLocalTranscriptionStatus, getRawTranscriptFile, initLocalTranscription, resetLocalTranscript, setTranscriptUpdateCallback, startLocalTranscription, stopLocalTranscription } from './localTranscription.js'
 
@@ -71,6 +71,9 @@ async function createLauncher() {
     launcherWindow = null
   })
   await loadWindowView(launcherWindow, 'launcher')
+  if (store.get('installedApps')?.['insync-docs'] !== false) {
+    void prewarmInsync()
+  }
 }
 
 async function launchWisp(): Promise<{ running: boolean }> {

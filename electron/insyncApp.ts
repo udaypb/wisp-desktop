@@ -32,10 +32,17 @@ let serverPort: number | null = null
 let insyncWindow: BrowserWindow | null = null
 let currentMode: InsyncMode = 'bundled'
 let cachedDemoToken: string | null = null
+let demoTokenVerified = false
+let prewarmPromise: Promise<void> | null = null
+const apiProxyAgent = new http.Agent({ keepAlive: true, maxSockets: 24 })
+const staticCache = new Map<string, { body: Buffer; contentType: string; immutable: boolean }>()
 
 async function ensureDemoSessionToken(): Promise<string | null> {
   if (!cachedDemoToken) {
     cachedDemoToken = getPersistedDemoSessionToken()
+  }
+  if (cachedDemoToken && demoTokenVerified) {
+    return cachedDemoToken
   }
   if (cachedDemoToken) {
     try {
@@ -46,6 +53,7 @@ async function ensureDemoSessionToken(): Promise<string | null> {
             port: 4000,
             path: '/api/auth/me',
             method: 'GET',
+            agent: apiProxyAgent,
             headers: { Authorization: `Bearer ${cachedDemoToken}` },
           },
           (res) => {
@@ -56,7 +64,10 @@ async function ensureDemoSessionToken(): Promise<string | null> {
         req.on('error', () => resolve(false))
         req.end()
       })
-      if (ok) return cachedDemoToken
+      if (ok) {
+        demoTokenVerified = true
+        return cachedDemoToken
+      }
     } catch {
       // mint a fresh token below
     }
@@ -92,6 +103,7 @@ async function ensureDemoSessionToken(): Promise<string | null> {
     })
     if (token) {
       cachedDemoToken = token
+      demoTokenVerified = true
       savePersistedDemoSessionToken(token)
     }
     return cachedDemoToken
@@ -157,6 +169,7 @@ async function ensureStaticServer(): Promise<number> {
           port: 4000,
           path: reqUrl,
           method: req.method,
+          agent: apiProxyAgent,
           headers: { ...req.headers, host: '127.0.0.1:4000' },
         },
         (proxyRes) => {
@@ -188,12 +201,22 @@ async function ensureStaticServer(): Promise<number> {
       const injected = html.includes('<head>')
         ? html.replace('<head>', `<head>${seedScript}`)
         : `${seedScript}${html}`
-      res.writeHead(200, { 'Content-Type': contentType })
+      res.writeHead(200, { 'Content-Type': contentType, 'Cache-Control': 'no-cache' })
       res.end(injected)
       return
     }
-    res.writeHead(200, { 'Content-Type': contentType })
-    fs.createReadStream(filePath).pipe(res)
+    let cached = staticCache.get(filePath)
+    if (!cached) {
+      const body = fs.readFileSync(filePath)
+      const immutable = reqUrl.startsWith('/_next/static/')
+      cached = { body, contentType, immutable }
+      staticCache.set(filePath, cached)
+    }
+    res.writeHead(200, {
+      'Content-Type': cached.contentType,
+      'Cache-Control': cached.immutable ? 'public, max-age=31536000, immutable' : 'public, max-age=3600',
+    })
+    res.end(cached.body)
   })
 
   await new Promise<void>((resolve, reject) => {
@@ -266,6 +289,7 @@ export async function launchInsyncWindow(
       partition: 'persist:insync-desktop',
       nodeIntegration: false,
       contextIsolation: true,
+      backgroundThrottling: false,
     },
   })
 
@@ -296,6 +320,21 @@ export function closeInsyncWindow(): { running: boolean; mode: InsyncMode } {
     insyncWindow.close()
   }
   return getInsyncStatus()
+}
+
+export function prewarmInsync(): Promise<void> {
+  if (!prewarmPromise) {
+    prewarmPromise = (async () => {
+      try {
+        const webPort = await ensureStaticServer()
+        await startInsyncBackend(webPort)
+        await ensureDemoSessionToken()
+      } catch {
+        prewarmPromise = null
+      }
+    })()
+  }
+  return prewarmPromise
 }
 
 export function stopInsyncServer() {
