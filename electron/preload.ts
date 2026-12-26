@@ -70,6 +70,8 @@ const api = {
   startInsyncBackend: () => ipcRenderer.invoke('insync-backend:start') as Promise<import('./insyncBackend.js').InsyncBackendStatus>,
   stopInsyncBackend: () => ipcRenderer.invoke('insync-backend:stop') as Promise<import('./insyncBackend.js').InsyncBackendStatus>,
   getInsyncBackendStatus: () => ipcRenderer.invoke('insync-backend:status') as Promise<import('./insyncBackend.js').InsyncBackendStatus>,
+  pickInsyncFolder: () => ipcRenderer.invoke('insync-backend:pick-folder') as Promise<import('./insyncBackend.js').InsyncBackendStatus>,
+  openPath: (targetPath: string) => ipcRenderer.invoke('shell:open-path', targetPath) as Promise<string>,
   focusLauncher: () => ipcRenderer.invoke('launcher:focus') as Promise<void>,
   openExternal: (url: string) => ipcRenderer.invoke('shell:open-external', url) as Promise<void>,
   on: (event: EventName, callback: (...args: unknown[]) => void) => {

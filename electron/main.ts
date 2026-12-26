@@ -1,4 +1,4 @@
-import { app, BrowserWindow, globalShortcut, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, shell } from 'electron'
 import path from 'node:path'
 import fs from 'node:fs'
 import { attachBrowser, attachScreenshotsToServices, clickMicInBrowsers, injectTextToAllTabs, injectToBrowser, injectToServices, openLocalhostTab, quickTranscribeInBrowsers, removeBrowserView, resetBrowserViews, sendPromptWithScreenshotsToServices, sendTextToServices, resizeBrowser, setSplitMode, scrollActiveBrowser, scrollActiveBrowserByDelta, stopServices, transcribeWithClaudeForCodex } from './browserView.js'
@@ -151,6 +151,28 @@ function wireIpc() {
   ipcMain.handle('insync-backend:start', () => startInsyncBackend())
   ipcMain.handle('insync-backend:stop', () => stopInsyncBackend())
   ipcMain.handle('insync-backend:status', () => getInsyncBackendStatus())
+  ipcMain.handle('insync-backend:pick-folder', async () => {
+    const targetWin = launcherWindow && !launcherWindow.isDestroyed() ? launcherWindow : undefined
+    const opts: Electron.OpenDialogOptions = {
+      title: 'Choose InSync Local Workspace Folder',
+      properties: ['openDirectory', 'createDirectory'],
+    }
+    const result = targetWin ? await dialog.showOpenDialog(targetWin, opts) : await dialog.showOpenDialog(opts)
+    if (result.canceled || result.filePaths.length === 0) {
+      return getInsyncBackendStatus()
+    }
+    const nextDir = result.filePaths[0]
+    const wasRunning = getInsyncBackendStatus().running
+    if (wasRunning) stopInsyncBackend()
+    store.set('insyncDataDir', nextDir)
+    const status = wasRunning ? await startInsyncBackend() : getInsyncBackendStatus()
+    notifyLauncherInsyncStatus()
+    if (launcherWindow && !launcherWindow.isDestroyed()) {
+      launcherWindow.webContents.send('insync-backend-changed', status)
+    }
+    return status
+  })
+  ipcMain.handle('shell:open-path', (_event, targetPath: string) => shell.openPath(targetPath))
   ipcMain.handle('launcher:focus', async () => {
     await createLauncher()
   })

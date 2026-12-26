@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Copy,
   ExternalLink,
+  FolderOpen,
   Globe,
   HardDrive,
   LayoutGrid,
@@ -321,6 +322,11 @@ export function Launcher() {
     }
   }
 
+  async function handlePickFolder() {
+    const next = await window.wisp.pickInsyncFolder()
+    setBackendStatus(next)
+  }
+
   function copyText(key: string, text: string) {
     void navigator.clipboard.writeText(text)
     setCopiedKey(key)
@@ -391,7 +397,26 @@ export function Launcher() {
           </div>
 
           <p className="mb-3 text-xs leading-relaxed text-zinc-300">{product.description}</p>
-          <p className="mb-5 font-mono text-[11px] text-zinc-500">{product.meta}</p>
+          {product.id === 'insync-docs' && insyncMode === 'bundled' && backendStatus?.dataDir ? (
+            <div className="mb-4 flex items-center justify-between gap-2 border border-white/10 bg-[#0b0b0e] px-2.5 py-1.5">
+              <button
+                onClick={() => void window.wisp.openPath(backendStatus.dataDir)}
+                title="Open workspace data folder in Finder"
+                className="inline-flex min-w-0 items-center gap-1.5 text-left font-mono text-[10px] text-teal-300 underline decoration-teal-400/40 underline-offset-2 transition hover:text-teal-200"
+              >
+                <FolderOpen size={11} className="shrink-0" />
+                <span className="truncate">{backendStatus.dataDir}</span>
+              </button>
+              <button
+                onClick={() => void handlePickFolder()}
+                className="shrink-0 border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[9px] text-zinc-300 transition hover:border-white/25 hover:text-white"
+              >
+                CHANGE
+              </button>
+            </div>
+          ) : (
+            <p className="mb-5 font-mono text-[11px] text-zinc-500">{product.meta}</p>
+          )}
         </div>
 
         <div className="flex items-center gap-2">
@@ -802,6 +827,26 @@ export function Launcher() {
                   {state.error ? <div className="mt-1 text-[10px] text-rose-400">{state.error}</div> : null}
                 </div>
               ))}
+            </div>
+
+            {/* Workspace Data Folder */}
+            <div className="mb-4 border border-white/10 bg-[#0b0b0e] p-3">
+              <div className="mb-1.5 flex items-center justify-between">
+                <span className="font-mono text-[10px] tracking-wider text-zinc-400">LOCAL WORKSPACE FOLDER</span>
+                <button
+                  onClick={() => void handlePickFolder()}
+                  className="font-mono text-[10px] text-teal-400 hover:text-teal-300"
+                >
+                  CHANGE FOLDER
+                </button>
+              </div>
+              <button
+                onClick={() => void window.wisp.openPath(backendStatus.dataDir)}
+                className="inline-flex w-full items-center gap-1.5 text-left font-mono text-[11px] text-teal-300 underline decoration-teal-400/40 underline-offset-2 hover:text-teal-200"
+              >
+                <FolderOpen size={12} className="shrink-0" />
+                <span className="truncate">{backendStatus.dataDir}</span>
+              </button>
             </div>
 
             {/* MCP Endpoint + Token */}

@@ -81,7 +81,32 @@ async function ensureStaticServer(): Promise<number> {
   }
 
   server = http.createServer((req, res) => {
-    const filePath = resolveFilePath(rootDir, req.url || '/')
+    const reqUrl = req.url || '/'
+    if (reqUrl.startsWith('/api/')) {
+      const proxyReq = http.request(
+        {
+          hostname: '127.0.0.1',
+          port: 4000,
+          path: reqUrl,
+          method: req.method,
+          headers: { ...req.headers, host: '127.0.0.1:4000' },
+        },
+        (proxyRes) => {
+          res.writeHead(proxyRes.statusCode || 502, proxyRes.headers)
+          proxyRes.pipe(res)
+        },
+      )
+      proxyReq.on('error', () => {
+        if (!res.headersSent) {
+          res.writeHead(502, { 'Content-Type': 'application/json' })
+          res.end(JSON.stringify({ error: 'local_api_unavailable' }))
+        }
+      })
+      req.pipe(proxyReq)
+      return
+    }
+
+    const filePath = resolveFilePath(rootDir, reqUrl)
     if (!filePath) {
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' })
       res.end('Not found')
@@ -128,7 +153,7 @@ export async function launchInsyncWindow(
   } else {
     const webPort = await ensureStaticServer()
     await startInsyncBackend(webPort)
-    targetUrl = `http://127.0.0.1:${webPort}/`
+    targetUrl = `http://127.0.0.1:${webPort}/dashboard/`
   }
 
   if (insyncWindow && !insyncWindow.isDestroyed()) {
@@ -174,6 +199,32 @@ export async function launchInsyncWindow(
   })
 
   await win.loadURL(targetUrl)
+  if (currentMode === 'bundled') {
+    await win.webContents.executeJavaScript(`
+      (async () => {
+        try {
+          const existing = window.localStorage.getItem('insync_demo_session_token');
+          if (existing && existing.startsWith('insync_demo_')) {
+            if (window.localStorage.getItem('insync_auth_mode') !== 'demo') {
+              window.localStorage.setItem('insync_auth_mode', 'demo');
+              window.location.reload();
+            }
+            return;
+          }
+          const res = await fetch('/api/auth/demo-session', { method: 'POST' });
+          if (!res.ok) return;
+          const data = await res.json();
+          if (data && data.token) {
+            window.localStorage.setItem('insync_auth_mode', 'demo');
+            window.localStorage.setItem('insync_demo_session_token', data.token);
+            window.location.replace('/dashboard/');
+          }
+        } catch (e) {
+          console.error('Local InSync session bootstrap failed', e);
+        }
+      })();
+    `)
+  }
   const status = getInsyncStatus()
   onStatusChange?.(status)
   return status

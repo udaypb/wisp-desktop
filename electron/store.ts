@@ -20,6 +20,7 @@ export type WispSettings = {
   tabUrls: Partial<Record<string, string>>
   customProviders: CustomProvider[]
   splitProviders: ServiceId[]
+  insyncDataDir: string
 }
 
 export const store = new Store<WispSettings>({
@@ -34,5 +35,6 @@ export const store = new Store<WispSettings>({
     tabUrls: {},
     customProviders: [],
     splitProviders: ['chatgpt', 'gemini'],
+    insyncDataDir: '',
   },
 })

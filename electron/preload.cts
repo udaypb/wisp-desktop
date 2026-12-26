@@ -39,6 +39,8 @@ const api = {
   startInsyncBackend: () => ipcRenderer.invoke('insync-backend:start'),
   stopInsyncBackend: () => ipcRenderer.invoke('insync-backend:stop'),
   getInsyncBackendStatus: () => ipcRenderer.invoke('insync-backend:status'),
+  pickInsyncFolder: () => ipcRenderer.invoke('insync-backend:pick-folder'),
+  openPath: (targetPath: string) => ipcRenderer.invoke('shell:open-path', targetPath),
   focusLauncher: () => ipcRenderer.invoke('launcher:focus'),
   openExternal: (url: string) => ipcRenderer.invoke('shell:open-external', url),
   on: (event: string, callback: (...args: unknown[]) => void) => {

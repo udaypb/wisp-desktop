@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { store } from './store.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -62,7 +63,8 @@ function resolveRuntimePath(...parts: string[]): string {
 }
 
 function getDataDir(): string {
-  const dir = path.join(app.getPath('userData'), 'insync-data')
+  const configured = store.get('insyncDataDir')?.trim()
+  const dir = configured || path.join(app.getPath('userData'), 'insync-data')
   fs.mkdirSync(dir, { recursive: true })
   return dir
 }
