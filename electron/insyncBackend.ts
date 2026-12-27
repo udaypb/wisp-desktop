@@ -209,7 +209,9 @@ export async function startInsyncBackend(webPort?: number): Promise<InsyncBacken
   const dataDir = getDataDir()
   const secrets = loadOrCreateSecrets(dataDir)
   const snapshotDir = path.join(dataDir, 'sync-snapshots')
+  const knowledgeGraphDir = path.join(dataDir, 'knowledge-graphs')
   fs.mkdirSync(snapshotDir, { recursive: true })
+  fs.mkdirSync(knowledgeGraphDir, { recursive: true })
 
   const allowedOrigins = [
     'http://localhost:3000',
@@ -226,6 +228,7 @@ export async function startInsyncBackend(webPort?: number): Promise<InsyncBacken
     INSYNC_METADATA_STORE: 'local',
     INSYNC_METADATA_FILE: path.join(dataDir, 'metadata-store.json'),
     INSYNC_SYNC_SNAPSHOT_DIR: snapshotDir,
+    INSYNC_KNOWLEDGE_GRAPH_DIR: knowledgeGraphDir,
     INSYNC_PRESENCE_BACKPLANE: 'memory',
     INSYNC_API_URL: `http://127.0.0.1:${API_PORT}`,
     API_URL: `http://127.0.0.1:${API_PORT}`,
