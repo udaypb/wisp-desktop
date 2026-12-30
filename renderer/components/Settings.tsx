@@ -9,14 +9,14 @@ type Props = {
 }
 
 const SHORTCUTS: Array<{ keys: string; label: string }> = [
-  { keys: '⌥⌘S', label: 'Show / hide Wisp' },
+  { keys: '⌥⌘S', label: 'Show / hide Wisp OmniGlass' },
   { keys: '⌥⌘C', label: 'Toggle click-through' },
   { keys: '⌥⌘H', label: 'Screenshot → all tabs' },
   { keys: '⌥⌘J', label: 'Screenshot → active tab' },
   { keys: '⌥⌘M', label: 'Toggle mic dictation' },
-  { keys: '⌥⌘R', label: 'Reset Wisp state' },
+  { keys: '⌥⌘R', label: 'Reset Wisp OmniGlass state' },
   { keys: '⌥⌘,', label: 'Open Settings' },
-  { keys: '⌥⌘] / ⌥⌘[', label: 'Opacity up / down' },
+  { keys: '⌥⌘] / ⌥⌘[', label: 'Intensity up / down' },
 ]
 
 export function Settings({ settings, onUpdate, onClose }: Props) {
@@ -50,14 +50,14 @@ export function Settings({ settings, onUpdate, onClose }: Props) {
   return (
     <div
       role="dialog"
-      aria-label="Wisp Settings"
+      aria-label="Wisp OmniGlass Settings"
       className="absolute inset-0 z-20 flex flex-col overflow-hidden bg-wisp-elevated text-wisp-text"
     >
       {/* Sticky Draggable Header */}
       <div className="drag-region flex h-[38px] shrink-0 items-center gap-2 border-b border-wisp-border bg-wisp-elevated px-3">
         <KeyRound size={14} className="shrink-0 text-wisp-accent" aria-hidden="true" />
         <h2 className="truncate font-mono text-xs font-semibold tracking-[0.12em] text-wisp-text">
-          WISP SETTINGS
+          WISP OMNIGLASS SETTINGS
         </h2>
         <button
           type="button"
@@ -133,6 +133,35 @@ export function Settings({ settings, onUpdate, onClose }: Props) {
               className="wisp-input h-20 w-full resize-y p-2.5 text-xs leading-relaxed"
             />
           </label>
+
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <label className="block">
+              <span className="mb-1 block text-[11px] font-medium text-wisp-text-secondary">
+                Orchestrator Model
+              </span>
+              <input
+                type="text"
+                value={settings.orchestratorModel ?? 'gpt-4o-mini'}
+                onChange={(event) => onUpdate({ orchestratorModel: event.target.value })}
+                placeholder="gpt-4o-mini"
+                aria-label="Orchestrator Model"
+                className="wisp-input h-8 w-full px-2.5 font-mono text-xs"
+              />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-[11px] font-medium text-wisp-text-secondary">
+                Orchestrator Base URL
+              </span>
+              <input
+                type="text"
+                value={settings.orchestratorBaseUrl ?? 'https://api.openai.com/v1'}
+                onChange={(event) => onUpdate({ orchestratorBaseUrl: event.target.value })}
+                placeholder="https://api.openai.com/v1"
+                aria-label="Orchestrator Base URL"
+                className="wisp-input h-8 w-full px-2.5 font-mono text-xs"
+              />
+            </label>
+          </div>
         </section>
 
         {/* 2. Window & Behavior */}
@@ -166,8 +195,10 @@ export function Settings({ settings, onUpdate, onClose }: Props) {
 
           <label className="block">
             <span className="mb-1.5 flex items-center justify-between text-[11px] font-medium text-wisp-text-secondary">
-              <span>Window Opacity</span>
-              <span className="wisp-kbd font-mono text-[10px]">{Math.round(settings.opacity * 100)}%</span>
+              <span>Window Intensity</span>
+              <span className="wisp-kbd font-mono text-[10px]">
+                {Math.round(settings.opacity * 100)}% · {settings.opacity >= 0.99 ? 'Opaque' : 'Translucent'}
+              </span>
             </span>
             <input
               type="range"
@@ -176,9 +207,13 @@ export function Settings({ settings, onUpdate, onClose }: Props) {
               step="0.01"
               value={settings.opacity}
               onChange={(event) => onUpdate({ opacity: Number(event.target.value) })}
-              aria-label="Window Opacity"
+              aria-label="Window Intensity"
               className="w-full cursor-pointer accent-indigo-500"
             />
+            <span className="mt-1 flex items-center justify-between text-[10px] text-wisp-text-muted">
+              <span>Translucent</span>
+              <span>Opaque</span>
+            </span>
           </label>
 
           <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-wisp-border bg-wisp-input px-2.5 py-2 text-xs text-wisp-text-secondary hover:border-wisp-border-strong wisp-transition">

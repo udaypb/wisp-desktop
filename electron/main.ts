@@ -7,10 +7,72 @@ import { registerShortcuts } from './shortcuts.js'
 import { isCodexTerminalRunning, pasteToCodexTerminal, resizeCodexTerminal, sendPromptToCodexTerminal, startCodexTerminal, stopCodexTerminal, writeCodexTerminal } from './codexCli.js'
 import { captureScreen, deleteShotFile } from './screenshot.js'
 import { store, type WispSettings, type ServiceId } from './store.js'
-import { createFloatingWindow, createLauncherWindow } from './windowManager.js'
-import { closeInsyncWindow, getInsyncStatus, launchInsyncWindow, prewarmInsync, stopInsyncServer, type InsyncMode } from './insyncApp.js'
-import { getInsyncBackendStatus, setInsyncBackendStatusListener, startInsyncBackend, stopInsyncBackend } from './insyncBackend.js'
+import { applyWindowOpacity, createFloatingWindow, createLauncherWindow } from './windowManager.js'
+import { closeInsyncWindow, ensureInsyncWebServer, getInsyncStatus, launchInsyncWindow, prewarmInsync, stopInsyncServer, type InsyncMode } from './insyncApp.js'
+import { getInsyncBackendStatus, setEnsureWebServerPortFn, setInsyncBackendStatusListener, startInsyncBackend, stopInsyncBackend, syncInsyncAgentDiscovery } from './insyncBackend.js'
+import {
+  applyCurationAction,
+  closeGraphWispWindow,
+  deleteGraphById,
+  enrichGraphById,
+  exportGraphById,
+  getGraphWikiDir,
+  getGraphWispStatus,
+  grepGraphWiki,
+  indexPathsIntoGraph,
+  launchGraphWispWindow,
+  listAllGraphs,
+  listGraphWikiPages,
+  loadGraphById,
+  queryGraphById,
+  readGraphWikiPage,
+  rebuildGraph,
+  registerGraphWispInMesh,
+  setGraphWispStatusListener,
+  stopAllGraphWispWatchers,
+  syncGraphToInsync,
+  toggleWatchGraph,
+  type CurationAction,
+} from './graphWispApp.js'
+import type { GraphQueryRequest } from './graphWispEngine.js'
 import { flushLocalTranscript, getLocalTranscript, getLocalTranscriptionStatus, getRawTranscriptFile, initLocalTranscription, resetLocalTranscript, setTranscriptUpdateCallback, startLocalTranscription, stopLocalTranscription } from './localTranscription.js'
+import {
+  callAppDirectApi,
+  callMeshTool,
+  getWispMeshStatus,
+  listMeshTools,
+  onWispMeshStatusChanged,
+  registerHostedApp,
+  setOrchestratorHandler,
+  startWispMeshServer,
+  stopWispMeshServer,
+  syncAllHostedApps,
+  syncHostedAppMcp,
+  updateHostedAppStatus,
+  type DirectApiCallRequest,
+  type WispHostedAppConfig,
+} from './wispMesh.js'
+import { runThinOrchestrator, type OrchestratorOptions } from './thinOrchestrator.js'
+import {
+  addCustomDictionaryWord,
+  clearWispCheckHistory,
+  closeWispCheckWindow,
+  getWispCheckStatus,
+  launchWispCheckWindow,
+  listInsyncDocuments,
+  listWispCheckHistory,
+  loadInsyncDocumentMarkdown,
+  postInsyncProofreadComment,
+  registerWispCheckInMesh,
+  removeCustomDictionaryWord,
+  runAskWispCheck,
+  runProofread,
+  runProofreadFile,
+  saveInsyncDocumentMarkdown,
+  setWispCheckStatusListener,
+  toggleIgnoredRule,
+} from './wispCheckApp.js'
+import { applyFixes, type ProofreadIssue, type ProofreadOptions } from './wispCheckEngine.js'
 
 let launcherWindow: BrowserWindow | null = null
 let mainWindow: BrowserWindow | null = null
@@ -41,6 +103,18 @@ function notifyLauncherInsyncStatus(status = getInsyncStatus()) {
   }
 }
 
+function notifyLauncherGraphWispStatus(status = getGraphWispStatus()) {
+  if (launcherWindow && !launcherWindow.isDestroyed()) {
+    launcherWindow.webContents.send('graphwisp-status-changed', status)
+  }
+}
+
+function notifyLauncherWispCheckStatus(status = getWispCheckStatus()) {
+  if (launcherWindow && !launcherWindow.isDestroyed()) {
+    launcherWindow.webContents.send('wispcheck-status-changed', status)
+  }
+}
+
 async function loadWindowView(win: BrowserWindow, view: 'launcher' | 'wisp') {
   if (isDev) {
     await win.loadURL(`http://127.0.0.1:5173/?view=${view}`)
@@ -49,7 +123,201 @@ async function loadWindowView(win: BrowserWindow, view: 'launcher' | 'wisp') {
   }
 }
 
+let meshStarted = false
+
+async function ensureWispMeshStarted() {
+  if (!meshStarted) {
+    meshStarted = true
+    onWispMeshStatusChanged((status) => {
+      if (launcherWindow && !launcherWindow.isDestroyed()) {
+        launcherWindow.webContents.send('wisp-mesh-changed', status)
+      }
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('wisp-mesh-changed', status)
+      }
+    })
+    setOrchestratorHandler((goal, opts) =>
+      runThinOrchestrator(goal, {
+        apiKey: store.get('apiKey'),
+        baseUrl: typeof opts?.baseUrl === 'string' ? opts.baseUrl : store.get('orchestratorBaseUrl'),
+        model: typeof opts?.model === 'string' ? opts.model : store.get('orchestratorModel'),
+        maxSteps: typeof opts?.maxSteps === 'number' ? opts.maxSteps : undefined,
+        appIds: Array.isArray(opts?.appIds) ? (opts.appIds as string[]) : undefined,
+      }),
+    )
+    await startWispMeshServer()
+    registerWispDesktopInMesh()
+    if (store.get('installedApps')?.['graph-wisp'] !== false) {
+      registerGraphWispInMesh()
+    }
+    if (store.get('installedApps')?.['wisp-check'] !== false) {
+      registerWispCheckInMesh()
+    }
+  }
+}
+
+function registerWispDesktopInMesh() {
+  const remote = getRemoteInfo()
+  registerHostedApp({
+    id: 'wisp-desktop',
+    name: 'Wisp Desktop',
+    version: '0.2.0',
+    description: 'Floating AI overlay, local Whisper transcription, screen capture, browser tabs, and Codex CLI.',
+    status: 'running',
+    capabilities: ['overlay', 'transcript', 'screenshot', 'browser-automation', 'codex-cli'],
+    ...(remote.enabled ? { directApi: { baseUrl: `http://127.0.0.1:${remote.port}`, healthPath: '/status' } } : {}),
+    localTools: [
+      {
+        name: 'wisp.status',
+        description: 'Get Wisp Desktop window, active AI service, Codex terminal, transcription, and remote server status.',
+        inputSchema: { type: 'object', properties: {} },
+        handler: () => ({
+          overlayOpen: isWispRunning(),
+          clickThrough,
+          defaultService: store.get('defaultService'),
+          codexRunning: isCodexTerminalRunning(),
+          codexPaneActive,
+          transcription: getLocalTranscriptionStatus(),
+          remote: getRemoteInfo(),
+        }),
+      },
+      {
+        name: 'wisp.transcript.get',
+        description: 'Read the latest local Whisper transcript captured by Wisp Desktop.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            full: { type: 'boolean', description: 'Return full raw session file instead of truncated recent tail.' },
+          },
+        },
+        handler: (args) => {
+          flushLocalTranscript()
+          const full = Boolean(args.full)
+          const text = full ? getRawTranscriptFile() : getLocalTranscript()
+          return {
+            text,
+            length: text.length,
+            status: getLocalTranscriptionStatus(),
+          }
+        },
+      },
+      {
+        name: 'wisp.transcript.reset',
+        description: 'Clear the current local Whisper transcript session buffer.',
+        inputSchema: { type: 'object', properties: {} },
+        handler: () => {
+          resetLocalTranscript()
+          return { ok: true }
+        },
+      },
+      {
+        name: 'wisp.screenshot.capture',
+        description: 'Capture the screen behind the Wisp overlay (requires Wisp overlay window to be open) and save a temporary PNG.',
+        inputSchema: { type: 'object', properties: {} },
+        handler: async () => {
+          if (!mainWindow || mainWindow.isDestroyed()) {
+            return { ok: false, error: 'Wisp overlay window is not open. Call wisp.app.launch first.' }
+          }
+          const shot = await captureScreen(mainWindow)
+          mainWindow.webContents.send('screenshot-taken')
+          scheduleShotFileCleanup(shot.filePath)
+          return { ok: true, id: shot.id, filePath: shot.filePath, takenAt: shot.takenAt }
+        },
+      },
+      {
+        name: 'wisp.browser.open_service',
+        description: 'Switch the Wisp overlay browser pane to chatgpt, claude, gemini, perplexity, or open a local http(s) URL.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            service: { type: 'string', description: 'Service ID (chatgpt, claude, gemini, perplexity) or custom provider ID.' },
+            url: { type: 'string', description: 'Optional localhost or web URL to open in the localhost tab.' },
+          },
+        },
+        handler: async (args) => {
+          if (!mainWindow || mainWindow.isDestroyed()) {
+            await launchWisp()
+          }
+          const win = mainWindow!
+          if (typeof args.url === 'string' && args.url.trim()) {
+            openLocalhostTab(win, args.url.trim())
+            codexPaneActive = false
+            win.webContents.send('remote-service-changed', 'localhost')
+            return { ok: true, service: 'localhost', url: args.url.trim() }
+          }
+          const svc = normalizeService((typeof args.service === 'string' ? args.service : store.get('defaultService')) as ServiceId)
+          store.set('defaultService', svc)
+          attachBrowser(win, svc)
+          codexPaneActive = false
+          win.webContents.send('remote-service-changed', svc)
+          return { ok: true, service: svc }
+        },
+      },
+      {
+        name: 'wisp.browser.inject',
+        description: 'Inject text into the active AI browser tab inside Wisp Desktop.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            text: { type: 'string', description: 'Prompt or context text to inject.' },
+          },
+          required: ['text'],
+        },
+        handler: async (args) => {
+          const text = typeof args.text === 'string' ? args.text : ''
+          if (!text.trim()) return { ok: false, error: 'text is required' }
+          if (!mainWindow || mainWindow.isDestroyed()) {
+            return { ok: false, error: 'Wisp overlay window is not open.' }
+          }
+          const injected = await injectToBrowser(text)
+          return { ok: injected }
+        },
+      },
+      {
+        name: 'wisp.codex.send',
+        description: 'Send a prompt to the running Codex CLI terminal inside Wisp Desktop.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            prompt: { type: 'string', description: 'Prompt to submit to Codex CLI.' },
+          },
+          required: ['prompt'],
+        },
+        handler: (args) => {
+          const prompt = typeof args.prompt === 'string' ? args.prompt : ''
+          return sendPromptToCodexTerminal(prompt)
+        },
+      },
+      {
+        name: 'wisp.app.launch',
+        description: 'Launch or focus a Wisp Suite hosted app window (wisp-desktop, insync-docs, graph-wisp, or wisp-check).',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            appId: { type: 'string', enum: ['wisp-desktop', 'insync-docs', 'graph-wisp', 'wisp-check'] },
+          },
+          required: ['appId'],
+        },
+        handler: async (args) => {
+          if (args.appId === 'insync-docs') {
+            return launchInsyncWindow(undefined, (status) => notifyLauncherInsyncStatus(status))
+          }
+          if (args.appId === 'graph-wisp') {
+            return launchGraphWispWindow((status) => notifyLauncherGraphWispStatus(status))
+          }
+          if (args.appId === 'wisp-check') {
+            return launchWispCheckWindow((status) => notifyLauncherWispCheckStatus(status))
+          }
+          return launchWisp()
+        },
+      },
+    ],
+  })
+}
+
 async function createLauncher() {
+  await ensureWispMeshStarted()
+
   if (launcherWindow && !launcherWindow.isDestroyed()) {
     launcherWindow.show()
     launcherWindow.focus()
@@ -57,6 +325,7 @@ async function createLauncher() {
   }
 
   if (!ipcWired) {
+    setEnsureWebServerPortFn(ensureInsyncWebServer)
     wireIpc()
     ipcWired = true
   }
@@ -66,6 +335,12 @@ async function createLauncher() {
     if (launcherWindow && !launcherWindow.isDestroyed()) {
       launcherWindow.webContents.send('insync-backend-changed', status)
     }
+  })
+  setGraphWispStatusListener((status) => {
+    notifyLauncherGraphWispStatus(status)
+  })
+  setWispCheckStatusListener((status) => {
+    notifyLauncherWispCheckStatus(status)
   })
   launcherWindow.on('closed', () => {
     launcherWindow = null
@@ -77,6 +352,8 @@ async function createLauncher() {
 }
 
 async function launchWisp(): Promise<{ running: boolean }> {
+  await ensureWispMeshStarted()
+
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.show()
     mainWindow.focus()
@@ -85,6 +362,7 @@ async function launchWisp(): Promise<{ running: boolean }> {
   }
 
   if (!ipcWired) {
+    setEnsureWebServerPortFn(ensureInsyncWebServer)
     wireIpc()
     ipcWired = true
   }
@@ -129,6 +407,7 @@ async function launchWisp(): Promise<{ running: boolean }> {
   if (!remoteStarted) {
     remoteStarted = true
     startRemoteServer(win, createRemoteController(win))
+    registerWispDesktopInMesh()
   }
 
   notifyLauncherWispStatus()
@@ -151,29 +430,228 @@ function wireIpc() {
     return status
   })
   ipcMain.handle('launcher:insync-status', () => getInsyncStatus())
-  ipcMain.handle('launcher:install-app', async (_event, appId: 'wisp-desktop' | 'insync-docs') => {
-    const installed = { ...(store.get('installedApps') ?? { 'wisp-desktop': true, 'insync-docs': true }) }
+  ipcMain.handle('launcher:launch-graphwisp', () =>
+    launchGraphWispWindow((status) => notifyLauncherGraphWispStatus(status)),
+  )
+  ipcMain.handle('launcher:close-graphwisp', () => {
+    const status = closeGraphWispWindow()
+    notifyLauncherGraphWispStatus(status)
+    return status
+  })
+  ipcMain.handle('launcher:graphwisp-status', () => getGraphWispStatus())
+  ipcMain.handle('graphwisp:pick-targets', async (_event, mode: 'folder' | 'files') => {
+    const opts: Electron.OpenDialogOptions =
+      mode === 'folder'
+        ? { title: 'Select Folder to Graph', properties: ['openDirectory', 'multiSelections'] }
+        : {
+            title: 'Select Documents, Code, or PDFs to Graph',
+            properties: ['openFile', 'multiSelections'],
+            filters: [
+              { name: 'Documents & Code', extensions: ['md', 'markdown', 'mdx', 'txt', 'pdf', 'ts', 'tsx', 'js', 'jsx', 'py', 'swift', 'rs', 'go', 'json', 'yaml', 'yml'] },
+              { name: 'All Files', extensions: ['*'] },
+            ],
+          }
+    const focused = BrowserWindow.getFocusedWindow() ?? (launcherWindow && !launcherWindow.isDestroyed() ? launcherWindow : undefined)
+    const result = focused ? await dialog.showOpenDialog(focused, opts) : await dialog.showOpenDialog(opts)
+    return result.canceled ? [] : result.filePaths
+  })
+  ipcMain.handle('graphwisp:pick-data-dir', async () => {
+    const focused = BrowserWindow.getFocusedWindow() ?? (launcherWindow && !launcherWindow.isDestroyed() ? launcherWindow : undefined)
+    const opts: Electron.OpenDialogOptions = {
+      title: 'Choose GraphWisp Local Index Storage Folder',
+      properties: ['openDirectory', 'createDirectory'],
+    }
+    const result = focused ? await dialog.showOpenDialog(focused, opts) : await dialog.showOpenDialog(opts)
+    if (!result.canceled && result.filePaths.length > 0) {
+      store.set('graphWispDataDir', result.filePaths[0])
+    }
+    const status = getGraphWispStatus()
+    notifyLauncherGraphWispStatus(status)
+    return status
+  })
+  ipcMain.handle('graphwisp:list', () => listAllGraphs())
+  ipcMain.handle('graphwisp:load', (_event, graphId: string) => loadGraphById(graphId))
+  ipcMain.handle('graphwisp:index', (_event, params: { targets: string[]; name?: string; graphId?: string }) =>
+    indexPathsIntoGraph(params),
+  )
+  ipcMain.handle('graphwisp:rebuild', (_event, graphId: string) => rebuildGraph(graphId))
+  ipcMain.handle('graphwisp:query', (_event, graphId: string, req: GraphQueryRequest) => queryGraphById(graphId, req))
+  ipcMain.handle('graphwisp:enrich', (_event, graphId: string) => enrichGraphById(graphId))
+  ipcMain.handle('graphwisp:curate', (_event, graphId: string, action: CurationAction) =>
+    applyCurationAction(graphId, action),
+  )
+  ipcMain.handle('graphwisp:delete', (_event, graphId: string) => deleteGraphById(graphId))
+  ipcMain.handle('graphwisp:export', async (_event, graphId: string, format: 'json' | 'markdown' | 'mermaid', focusNodeId?: string) => {
+    const { content, filename } = exportGraphById(graphId, format, focusNodeId)
+    const focused = BrowserWindow.getFocusedWindow()
+    const saveOpts: Electron.SaveDialogOptions = {
+      title: 'Export Knowledge Graph',
+      defaultPath: filename,
+    }
+    const result = focused ? await dialog.showSaveDialog(focused, saveOpts) : await dialog.showSaveDialog(saveOpts)
+    if (result.canceled || !result.filePath) {
+      return { saved: false, content, filename }
+    }
+    fs.writeFileSync(result.filePath, content, 'utf-8')
+    return { saved: true, filePath: result.filePath, content, filename }
+  })
+  ipcMain.handle('graphwisp:watch', (_event, graphId: string, enabled: boolean) =>
+    toggleWatchGraph(graphId, enabled),
+  )
+  ipcMain.handle('graphwisp:wiki-list', (_event, graphId: string) => listGraphWikiPages(graphId))
+  ipcMain.handle('graphwisp:wiki-read', (_event, graphId: string, relPath: string) =>
+    readGraphWikiPage(graphId, relPath),
+  )
+  ipcMain.handle('graphwisp:wiki-grep', (_event, graphId: string, query: string) =>
+    grepGraphWiki(graphId, query),
+  )
+  ipcMain.handle('graphwisp:wiki-open-dir', (_event, graphId: string) =>
+    shell.openPath(getGraphWikiDir(graphId)),
+  )
+  ipcMain.handle('graphwisp:sync-insync', (_event, graphId: string, includeWikiDocs?: boolean) =>
+    syncGraphToInsync(graphId, { includeWikiDocs }),
+  )
+  ipcMain.handle('graphwisp:send-to-ai', async (_event, text: string, target?: 'browser' | 'codex') => {
+    const clean = text.trim()
+    if (!clean) return { ok: false, error: 'Context pack is empty.' }
+    if (target === 'codex' || codexPaneActive) {
+      if (!isCodexTerminalRunning()) {
+        return { ok: false, error: 'Start Codex in Wisp OmniGlass first, or send to Browser AI.' }
+      }
+      const res = sendPromptToCodexTerminal(clean)
+      return { ok: res.ok, error: res.error }
+    }
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      await launchWisp()
+    }
+    const ok = await injectToBrowser(clean)
+    if (!ok) {
+      return { ok: false, error: 'No active chat input found in the Wisp browser tab.' }
+    }
+    mainWindow?.show()
+    mainWindow?.focus()
+    return { ok: true }
+  })
+  ipcMain.handle('launcher:launch-wispcheck', () =>
+    launchWispCheckWindow((status) => notifyLauncherWispCheckStatus(status)),
+  )
+  ipcMain.handle('launcher:close-wispcheck', () => {
+    const status = closeWispCheckWindow()
+    notifyLauncherWispCheckStatus(status)
+    return status
+  })
+  ipcMain.handle('launcher:wispcheck-status', () => getWispCheckStatus())
+  ipcMain.handle('wispcheck:pick-file', async () => {
+    const focused = BrowserWindow.getFocusedWindow() ?? (launcherWindow && !launcherWindow.isDestroyed() ? launcherWindow : undefined)
+    const opts: Electron.OpenDialogOptions = {
+      title: 'Select Document to Proofread',
+      properties: ['openFile'],
+      filters: [
+        { name: 'Documents', extensions: ['txt', 'md', 'markdown', 'mdx', 'docx', 'pdf', 'rtf', 'json', 'yaml', 'yml'] },
+        { name: 'All Files', extensions: ['*'] },
+      ],
+    }
+    const result = focused ? await dialog.showOpenDialog(focused, opts) : await dialog.showOpenDialog(opts)
+    return result.canceled || result.filePaths.length === 0 ? null : result.filePaths[0]!
+  })
+  ipcMain.handle('wispcheck:pick-data-dir', async () => {
+    const focused = BrowserWindow.getFocusedWindow() ?? (launcherWindow && !launcherWindow.isDestroyed() ? launcherWindow : undefined)
+    const opts: Electron.OpenDialogOptions = {
+      title: 'Choose WispCheck Local Dictionary & History Folder',
+      properties: ['openDirectory', 'createDirectory'],
+    }
+    const result = focused ? await dialog.showOpenDialog(focused, opts) : await dialog.showOpenDialog(opts)
+    if (!result.canceled && result.filePaths.length > 0) {
+      store.set('wispCheckDataDir', result.filePaths[0]!)
+    }
+    const status = getWispCheckStatus()
+    notifyLauncherWispCheckStatus(status)
+    return status
+  })
+  ipcMain.handle(
+    'wispcheck:proofread',
+    (event, text: string, options?: ProofreadOptions, meta?: { title?: string; source?: 'editor' | 'file' | 'insync' | 'addon'; recordHistory?: boolean }) =>
+      runProofread(text, options, meta, (progress) => {
+        if (!event.sender.isDestroyed()) {
+          event.sender.send('wispcheck:progress', progress)
+        }
+      }),
+  )
+  ipcMain.handle('wispcheck:proofread-file', (event, filePath: string, options?: ProofreadOptions) =>
+    runProofreadFile(filePath, options, (progress) => {
+      if (!event.sender.isDestroyed()) {
+        event.sender.send('wispcheck:progress', progress)
+      }
+    }),
+  )
+  ipcMain.handle(
+    'wispcheck:apply-fixes',
+    (_event, text: string, issues: ProofreadIssue[], filter?: { safeOnly?: boolean; issueIds?: string[] }) =>
+      applyFixes(text, issues, {
+        safeOnly: filter?.safeOnly,
+        issueIds: filter?.issueIds ? new Set(filter.issueIds) : undefined,
+      }),
+  )
+  ipcMain.handle('wispcheck:ask', (_event, prompt: string, context?: { documentText?: string; documentTitle?: string }) =>
+    runAskWispCheck(prompt, context),
+  )
+  ipcMain.handle('wispcheck:dict-add', (_event, word: string) => addCustomDictionaryWord(word))
+  ipcMain.handle('wispcheck:dict-remove', (_event, word: string) => removeCustomDictionaryWord(word))
+  ipcMain.handle('wispcheck:rule-ignore', (_event, ruleId: string, ignored: boolean) => toggleIgnoredRule(ruleId, ignored))
+  ipcMain.handle('wispcheck:history-list', () => listWispCheckHistory())
+  ipcMain.handle('wispcheck:history-clear', () => clearWispCheckHistory())
+  ipcMain.handle('wispcheck:insync-list', () => listInsyncDocuments())
+  ipcMain.handle('wispcheck:insync-load', (_event, docId: string) => loadInsyncDocumentMarkdown(docId))
+  ipcMain.handle('wispcheck:insync-save', (_event, docId: string, nextMarkdown: string, baseMarkdownHash?: string) =>
+    saveInsyncDocumentMarkdown(docId, nextMarkdown, baseMarkdownHash),
+  )
+  ipcMain.handle('wispcheck:insync-comment', (_event, docId: string, text: string, quotedText?: string) =>
+    postInsyncProofreadComment(docId, text, quotedText),
+  )
+  ipcMain.handle('wispcheck:set-insync-addon', (_event, enabled: boolean) => {
+    store.set('wispCheckInsyncAddon', Boolean(enabled))
+    const status = getWispCheckStatus()
+    notifyLauncherWispCheckStatus(status)
+    return status
+  })
+  ipcMain.handle('launcher:install-app', async (_event, appId: 'wisp-desktop' | 'insync-docs' | 'graph-wisp' | 'wisp-check') => {
+    const installed = { ...(store.get('installedApps') ?? { 'wisp-desktop': true, 'insync-docs': true, 'graph-wisp': true, 'wisp-check': true }) }
     installed[appId] = true
     store.set('installedApps', installed)
     if (appId === 'insync-docs') {
       await startInsyncBackend()
+    } else if (appId === 'graph-wisp') {
+      registerGraphWispInMesh()
+    } else if (appId === 'wisp-check') {
+      registerWispCheckInMesh()
+      notifyLauncherWispCheckStatus()
     }
     return store.store
   })
-  ipcMain.handle('launcher:uninstall-app', (_event, appId: 'wisp-desktop' | 'insync-docs') => {
+  ipcMain.handle('launcher:uninstall-app', (_event, appId: 'wisp-desktop' | 'insync-docs' | 'graph-wisp' | 'wisp-check') => {
     if (appId === 'wisp-desktop' && mainWindow && !mainWindow.isDestroyed()) mainWindow.close()
     if (appId === 'insync-docs') {
       closeInsyncWindow()
       stopInsyncBackend()
     }
-    const installed = { ...(store.get('installedApps') ?? { 'wisp-desktop': true, 'insync-docs': true }) }
+    if (appId === 'graph-wisp') {
+      closeGraphWispWindow()
+      stopAllGraphWispWatchers()
+    }
+    if (appId === 'wisp-check') {
+      closeWispCheckWindow()
+      updateHostedAppStatus('wisp-check', 'stopped')
+    }
+    const installed = { ...(store.get('installedApps') ?? { 'wisp-desktop': true, 'insync-docs': true, 'graph-wisp': true, 'wisp-check': true }) }
     installed[appId] = false
     store.set('installedApps', installed)
+    if (appId === 'wisp-check') notifyLauncherWispCheckStatus()
     return store.store
   })
   ipcMain.handle('insync-backend:start', () => startInsyncBackend())
   ipcMain.handle('insync-backend:stop', () => stopInsyncBackend())
   ipcMain.handle('insync-backend:status', () => getInsyncBackendStatus())
+  ipcMain.handle('insync-backend:sync-agents', () => syncInsyncAgentDiscovery())
   ipcMain.handle('insync-backend:pick-folder', async () => {
     const targetWin = launcherWindow && !launcherWindow.isDestroyed() ? launcherWindow : undefined
     const opts: Electron.OpenDialogOptions = {
@@ -206,7 +684,10 @@ function wireIpc() {
   ipcMain.handle('settings:update', (_event, patch: Partial<WispSettings>) => {
     store.set(patch)
     const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null
-    if (win && typeof patch.opacity === 'number') win.setOpacity(patch.opacity)
+    if (win && typeof patch.opacity === 'number') {
+      const opacity = applyWindowOpacity(win, patch.opacity)
+      store.set('opacity', opacity)
+    }
     if (patch.defaultService) {
       const service = normalizeService(patch.defaultService)
       store.set('defaultService', service)
@@ -282,8 +763,10 @@ function wireIpc() {
   })
 
   ipcMain.handle('window:set-opacity', (_event, value: number) => {
-    const opacity = Math.min(1, Math.max(0.1, value))
-    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setOpacity(opacity)
+    const opacity =
+      mainWindow && !mainWindow.isDestroyed()
+        ? applyWindowOpacity(mainWindow, value)
+        : Math.min(1, Math.max(0.1, value))
     store.set('opacity', opacity)
   })
 
@@ -306,6 +789,28 @@ function wireIpc() {
   ipcMain.handle('codex:screenshot', () => mainWindow && !mainWindow.isDestroyed() ? takeAndSendCodex(mainWindow) : { ok: false, error: 'Wisp window not open' })
 
   ipcMain.handle('remote:info', () => getRemoteInfo())
+
+  ipcMain.handle('wisp-mesh:status', () => getWispMeshStatus())
+  ipcMain.handle('wisp-mesh:sync', (_event, appId?: string) => syncAllHostedApps(appId))
+  ipcMain.handle('wisp-mesh:tools', (_event, filter?: { appId?: string; query?: string }) => listMeshTools(filter))
+  ipcMain.handle('wisp-mesh:call-tool', (_event, tool: string, args?: Record<string, unknown>) => callMeshTool(tool, args))
+  ipcMain.handle('wisp-mesh:call-api', (_event, appId: string, request: DirectApiCallRequest) => callAppDirectApi(appId, request))
+  ipcMain.handle('wisp-mesh:register-app', async (_event, config: WispHostedAppConfig) => {
+    const summary = registerHostedApp(config)
+    if (config.mcp?.url) {
+      return (await syncHostedAppMcp(config.id)) ?? summary
+    }
+    return summary
+  })
+  ipcMain.handle('wisp-mesh:orchestrate', (_event, goal: string, options?: OrchestratorOptions) =>
+    runThinOrchestrator(goal, {
+      apiKey: options?.apiKey ?? store.get('apiKey'),
+      baseUrl: options?.baseUrl ?? store.get('orchestratorBaseUrl'),
+      model: options?.model ?? store.get('orchestratorModel'),
+      maxSteps: options?.maxSteps,
+      appIds: options?.appIds,
+    }),
+  )
 }
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
@@ -722,15 +1227,13 @@ function createRemoteController(win: BrowserWindow) {
       if (action === 'complexity-dive') return sendCodePromptWithScreenshot(win, withSkill(COMPLEXITY_PROMPT))
       if (action === 'walkthrough') return sendCodePromptWithScreenshot(win, WALKTHROUGH_PROMPT)
       if (action === 'opacity-up') {
-        const opacity = Math.min(1, win.getOpacity() + 0.1)
-        win.setOpacity(opacity)
+        const opacity = applyWindowOpacity(win, win.getOpacity() + 0.1)
         store.set('opacity', opacity)
         win.webContents.send('opacity-changed', opacity)
         return { opacity }
       }
       if (action === 'opacity-down') {
-        const opacity = Math.max(0.1, win.getOpacity() - 0.1)
-        win.setOpacity(opacity)
+        const opacity = applyWindowOpacity(win, win.getOpacity() - 0.1)
         store.set('opacity', opacity)
         win.webContents.send('opacity-changed', opacity)
         return { opacity }
@@ -802,6 +1305,8 @@ app.on('window-all-closed', () => {
 app.on('before-quit', () => {
   globalShortcut.unregisterAll()
   stopCodexTerminal()
+  stopAllGraphWispWatchers()
   stopInsyncBackend()
   stopInsyncServer()
+  stopWispMeshServer()
 })

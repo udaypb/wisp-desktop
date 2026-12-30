@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Wisp Desktop — Local-First AI Workspace Suite for macOS</title>
+    <meta
+      name="description"
+      content="Wisp Desktop is a modular macOS host application uniting Wisp OmniGlass, InSync Docs, Graph Wisp, and PDF Wisp under one local MCP hub."
+    />
+    <link rel="icon" href="/wisp-mark.svg" type="image/svg+xml" />
+    <script>
+      try {
+        var t = localStorage.getItem('wisp_site_theme');
+        var resolved = t === 'dark' || t === 'light' ? t : 'light';
+        document.documentElement.setAttribute('data-theme', resolved);
+        document.documentElement.style.colorScheme = resolved;
+      } catch (e) {
+        document.documentElement.setAttribute('data-theme', 'light');
+        document.documentElement.style.colorScheme = 'light';
+      }
+    </script>
+  </head>
+  <body class="antialiased font-sans">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

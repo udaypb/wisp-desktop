@@ -74,7 +74,7 @@ def build_wisp_shim_script(initial_needs_profile: bool = False) -> str:
   const listeners = new Map();
   let settings = {{
     apiKey: 'sk-test-1234567890abcdef',
-    opacity: 0.88,
+    opacity: 1,
     defaultService: 'chatgpt',
     audioMethod: 'native',
     visionModel: 'gpt-4o',
@@ -96,6 +96,79 @@ def build_wisp_shim_script(initial_needs_profile: bool = False) -> str:
     api: {{ running: true, port: 4000, error: null }},
     sync: {{ running: true, port: 4001, error: null }},
     mcp: {{ running: true, port: 4002, error: null }},
+  }};
+  let graphWispRunning = false;
+  const mockGraph = {{
+    version: '1.0',
+    graphId: 'kg_demo1234',
+    workspaceId: 'local-graphwisp',
+    name: 'Wisp Notes',
+    rootPathLabel: '/Users/udaypb/Documents/Notes',
+    sourceType: 'local_folder',
+    sourcePaths: ['/Users/udaypb/Documents/Notes'],
+    sourceDocumentIds: ['file:1', 'file:2'],
+    createdAt: '2026-12-28T00:00:00.000Z',
+    updatedAt: '2026-12-28T00:00:00.000Z',
+    buildDurationMs: 42,
+    summary: {{
+      documentCount: 2,
+      folderCount: 1,
+      nodeCount: 4,
+      edgeCount: 3,
+      topConcepts: [{{ id: 'concept:wisp mesh', label: 'Wisp Mesh', score: 3.2, documentCount: 2 }}],
+      bridgeConcepts: [{{ id: 'concept:wisp mesh', label: 'Wisp Mesh', documentCount: 2 }}],
+    }},
+    nodes: [
+      {{
+        id: 'doc:file:1',
+        label: 'Architecture Overview',
+        canonicalKey: 'architecture.md',
+        type: 'document',
+        weight: 0.85,
+        degree: 2,
+        clusterId: 'cluster_1',
+        metadata: {{ path: 'architecture.md', absolutePath: '/Users/udaypb/Documents/Notes/architecture.md' }},
+        evidence: [{{ documentId: 'file:1', documentPath: 'architecture.md', documentTitle: 'Architecture Overview', excerpt: 'Wisp Mesh routes tools across local apps.', lineStart: 4 }}],
+      }},
+      {{
+        id: 'doc:file:2',
+        label: 'Auth Spec',
+        canonicalKey: 'auth.md',
+        type: 'document',
+        weight: 0.85,
+        degree: 2,
+        clusterId: 'cluster_1',
+        metadata: {{ path: 'auth.md', absolutePath: '/Users/udaypb/Documents/Notes/auth.md' }},
+        evidence: [{{ documentId: 'file:2', documentPath: 'auth.md', documentTitle: 'Auth Spec', excerpt: 'Bearer token protects Wisp Mesh endpoints.', lineStart: 2 }}],
+      }},
+      {{
+        id: 'concept:wisp mesh',
+        label: 'Wisp Mesh',
+        canonicalKey: 'wisp mesh',
+        type: 'concept',
+        weight: 0.92,
+        degree: 2,
+        clusterId: 'cluster_1',
+        metadata: {{ documentCount: 2 }},
+        evidence: [{{ documentId: 'file:1', documentPath: 'architecture.md', documentTitle: 'Architecture Overview', excerpt: 'Wisp Mesh routes tools across local apps.', lineStart: 4 }}],
+      }},
+      {{
+        id: 'tag:local',
+        label: '#local',
+        canonicalKey: 'local',
+        type: 'tag',
+        weight: 0.65,
+        degree: 1,
+        clusterId: 'cluster_1',
+        evidence: [{{ documentId: 'file:2', documentPath: 'auth.md', documentTitle: 'Auth Spec', excerpt: '#local security', lineStart: 3 }}],
+      }},
+    ],
+    edges: [
+      {{ id: 'edge:MENTIONS:doc:file:1->concept:wisp mesh', source: 'doc:file:1', target: 'concept:wisp mesh', type: 'MENTIONS', weight: 0.9, evidence: [] }},
+      {{ id: 'edge:MENTIONS:doc:file:2->concept:wisp mesh', source: 'doc:file:2', target: 'concept:wisp mesh', type: 'MENTIONS', weight: 0.85, evidence: [] }},
+      {{ id: 'edge:MENTIONS:doc:file:2->tag:local', source: 'doc:file:2', target: 'tag:local', type: 'MENTIONS', weight: 0.75, evidence: [] }},
+    ],
+    clusters: [{{ id: 'cluster_1', label: 'Wisp Mesh', nodeIds: ['doc:file:1', 'doc:file:2', 'concept:wisp mesh', 'tag:local'], topConcepts: ['Wisp Mesh'] }}],
   }};
 
   const record = (method, args) => {{
@@ -289,6 +362,191 @@ def build_wisp_shim_script(initial_needs_profile: bool = False) -> str:
     getInsyncStatus: async () => {{
       record('getInsyncStatus', []);
       return {{ running: insyncRunning, mode: insyncMode }};
+    }},
+    launchGraphWisp: async () => {{
+      record('launchGraphWisp', []);
+      graphWispRunning = true;
+      return {{ running: true, dataDir: '/Users/udaypb/Library/Application Support/wisp-desktop/graph-wisp', graphCount: 1, watchedGraphIds: [] }};
+    }},
+    closeGraphWisp: async () => {{
+      record('closeGraphWisp', []);
+      graphWispRunning = false;
+      return {{ running: false, dataDir: '/Users/udaypb/Library/Application Support/wisp-desktop/graph-wisp', graphCount: 1, watchedGraphIds: [] }};
+    }},
+    getGraphWispStatus: async () => {{
+      record('getGraphWispStatus', []);
+      return {{ running: graphWispRunning, dataDir: '/Users/udaypb/Library/Application Support/wisp-desktop/graph-wisp', graphCount: 1, watchedGraphIds: [] }};
+    }},
+    pickGraphWispTargets: async (mode) => {{
+      record('pickGraphWispTargets', [mode]);
+      return [];
+    }},
+    pickGraphWispDataDir: async () => {{
+      record('pickGraphWispDataDir', []);
+      return {{ running: graphWispRunning, dataDir: '/Users/udaypb/Documents/GraphWispStore', graphCount: 1, watchedGraphIds: [] }};
+    }},
+    listGraphWispGraphs: async () => {{
+      record('listGraphWispGraphs', []);
+      return [{{ ...mockGraph, storageKey: 'kg_demo1234.json', origin: 'graph-wisp' }}];
+    }},
+    loadGraphWispGraph: async (graphId) => {{
+      record('loadGraphWispGraph', [graphId]);
+      return {{
+        graph: mockGraph,
+        curation: null,
+        wikiDir: '/Users/udaypb/Library/Application Support/wisp-desktop/graph-wisp/wikis/kg_demo1234',
+        wikiPages: [
+          {{ relPath: 'index.md', title: 'Wisp Notes — Index', kind: 'index', summary: 'Master index', byteSize: 420 }},
+          {{ relPath: 'log.md', title: 'Wiki Log', kind: 'log', summary: 'Chronological log', byteSize: 180 }},
+          {{ relPath: 'sources/architecture-overview-111111.md', title: 'Architecture Overview', kind: 'source', nodeId: 'doc:file:1', summary: 'Wisp Mesh routes tools', byteSize: 310 }},
+          {{ relPath: 'concepts/wisp-mesh-222222.md', title: 'Wisp Mesh', kind: 'concept', nodeId: 'concept:wisp mesh', summary: 'Cross-doc bridge concept', byteSize: 280 }},
+        ],
+      }};
+    }},
+    indexGraphWispTargets: async (params) => {{
+      record('indexGraphWispTargets', [params]);
+      return {{ graph: mockGraph, skippedCount: 0 }};
+    }},
+    rebuildGraphWispGraph: async (graphId) => {{
+      record('rebuildGraphWispGraph', [graphId]);
+      return {{ graph: mockGraph, skippedCount: 0 }};
+    }},
+    queryGraphWisp: async (graphId, req) => {{
+      record('queryGraphWisp', [graphId, req]);
+      return {{
+        graphId,
+        mode: req?.mode || 'summary',
+        matchedNodes: [mockGraph.nodes[0]],
+        edges: [mockGraph.edges[0]],
+        neighborNodes: [mockGraph.nodes[2]],
+        pathNodeIds: req?.mode === 'path' ? ['doc:file:1', 'concept:wisp mesh', 'doc:file:2'] : undefined,
+        contextPack: '# GraphWisp Context Pack: Wisp Notes\\n- **Wisp Mesh** [concept]',
+        summary: mockGraph.summary,
+      }};
+    }},
+    enrichGraphWisp: async (graphId) => {{
+      record('enrichGraphWisp', [graphId]);
+      return {{ graph: mockGraph, addedEdges: 1, rejectedEdges: 0 }};
+    }},
+    curateGraphWisp: async (graphId, action) => {{
+      record('curateGraphWisp', [graphId, action]);
+      return {{ graph: mockGraph, curation: null }};
+    }},
+    deleteGraphWisp: async (graphId) => {{
+      record('deleteGraphWisp', [graphId]);
+      return true;
+    }},
+    exportGraphWisp: async (graphId, format, focusNodeId) => {{
+      record('exportGraphWisp', [graphId, format, focusNodeId]);
+      return {{ saved: true, filePath: '/tmp/graph.md', content: '# Map', filename: 'graph.md' }};
+    }},
+    toggleGraphWispWatch: async (graphId, enabled) => {{
+      record('toggleGraphWispWatch', [graphId, enabled]);
+      return {{ running: graphWispRunning, dataDir: '/Users/udaypb/Library/Application Support/wisp-desktop/graph-wisp', graphCount: 1, watchedGraphIds: enabled ? [graphId] : [] }};
+    }},
+    listGraphWispWiki: async (graphId) => {{
+      record('listGraphWispWiki', [graphId]);
+      return {{
+        wikiDir: '/Users/udaypb/Library/Application Support/wisp-desktop/graph-wisp/wikis/kg_demo1234',
+        pages: [
+          {{ relPath: 'index.md', title: 'Wisp Notes — Index', kind: 'index', summary: 'Master index', byteSize: 420 }},
+          {{ relPath: 'log.md', title: 'Wiki Log', kind: 'log', summary: 'Chronological log', byteSize: 180 }},
+          {{ relPath: 'sources/architecture-overview-111111.md', title: 'Architecture Overview', kind: 'source', nodeId: 'doc:file:1', summary: 'Wisp Mesh routes tools', byteSize: 310 }},
+          {{ relPath: 'concepts/wisp-mesh-222222.md', title: 'Wisp Mesh', kind: 'concept', nodeId: 'concept:wisp mesh', summary: 'Cross-doc bridge concept', byteSize: 280 }},
+        ],
+      }};
+    }},
+    readGraphWispWikiPage: async (graphId, relPath) => {{
+      record('readGraphWispWikiPage', [graphId, relPath]);
+      if (relPath === 'concepts/wisp-mesh-222222.md') {{
+        return {{
+          relPath: 'concepts/wisp-mesh-222222.md',
+          nodeId: 'concept:wisp mesh',
+          content: '# Wisp Mesh\\n\\n> **CONCEPT** across 2 sources.\\n\\n## Evidence\\n- `architecture.md:4`\\n> Wisp Mesh routes tools across local apps.',
+        }};
+      }}
+      return {{
+        relPath: 'index.md',
+        content: '# Wisp Notes — Knowledge Wiki Index\\n\\n## Bridge Concepts\\n- [[concepts/wisp-mesh-222222|Wisp Mesh]] (2 docs)',
+      }};
+    }},
+    grepGraphWispWiki: async (graphId, query) => {{
+      record('grepGraphWispWiki', [graphId, query]);
+      return [{{ relPath: 'concepts/wisp-mesh-222222.md', title: 'Wisp Mesh', kind: 'concept', nodeId: 'concept:wisp mesh', score: 80, lineStart: 1, excerpt: 'Wisp Mesh routes tools across local apps.' }}];
+    }},
+    openGraphWispWikiDir: async (graphId) => {{
+      record('openGraphWispWikiDir', [graphId]);
+      return '';
+    }},
+    syncGraphWispToInsync: async (graphId, includeWikiDocs) => {{
+      record('syncGraphWispToInsync', [graphId, includeWikiDocs]);
+      return {{ ok: true, workspaceId: 'local-workspace', graphId, importedDocs: 4 }};
+    }},
+    sendGraphWispToAi: async (text, target) => {{
+      record('sendGraphWispToAi', [text, target]);
+      return {{ ok: true }};
+    }},
+    launchWispCheck: async () => {{
+      record('launchWispCheck', []);
+      return {{ running: true, installed: true, addonEnabledInInsync: true, dataDir: '/Users/udaypb/Library/Application Support/wisp-desktop/wisp-check', dictionarySize: 235929, customWords: [], ignoredRuleIds: [], historyCount: 0, systemReport: {{ ready: true, platform: 'darwin', arch: 'arm64', nodeVersion: 'v20.19.5', cpuCores: 8, cpuModel: 'Apple M3', totalMemoryGb: 16, freeMemoryGb: 8, processHeapMb: 42, processRssMb: 90, dictionarySize: 235929, dictionarySource: 'wispcheck-dict.txt.gz', checks: [{{ name: 'CPU Architecture & Cores', requirement: '1+ core', actual: '8 cores (arm64)', passed: true }}, {{ name: 'Offline English Lexicon', requirement: '10,000+ words', actual: '235,929 words', passed: true }}] }} }};
+    }},
+    closeWispCheck: async () => {{
+      record('closeWispCheck', []);
+      return {{ running: false, installed: true, addonEnabledInInsync: true, dataDir: '/Users/udaypb/Library/Application Support/wisp-desktop/wisp-check', dictionarySize: 235929, customWords: [], ignoredRuleIds: [], historyCount: 0, systemReport: {{ ready: true, checks: [] }} }};
+    }},
+    getWispCheckStatus: async () => {{
+      record('getWispCheckStatus', []);
+      return {{ running: false, installed: true, addonEnabledInInsync: true, dataDir: '/Users/udaypb/Library/Application Support/wisp-desktop/wisp-check', dictionarySize: 235929, customWords: [], ignoredRuleIds: [], historyCount: 0, systemReport: {{ ready: true, platform: 'darwin', arch: 'arm64', nodeVersion: 'v20.19.5', cpuCores: 8, cpuModel: 'Apple M3', totalMemoryGb: 16, freeMemoryGb: 8, processHeapMb: 42, processRssMb: 90, dictionarySize: 235929, dictionarySource: 'wispcheck-dict.txt.gz', checks: [{{ name: 'CPU Architecture & Cores', requirement: '1+ core', actual: '8 cores (arm64)', passed: true }}, {{ name: 'Offline English Lexicon', requirement: '10,000+ words', actual: '235,929 words', passed: true }}] }} }};
+    }},
+    pickWispCheckFile: async () => null,
+    pickWispCheckDataDir: async () => ({{ running: false, installed: true, addonEnabledInInsync: true, dataDir: '/Users/udaypb/Documents/WispCheckStore', dictionarySize: 235929, customWords: [], ignoredRuleIds: [], historyCount: 0, systemReport: {{ ready: true, checks: [] }} }}),
+    proofreadText: async (text) => ({{
+      documentHash: 'abc123',
+      elapsedMs: 3,
+      truncated: false,
+      totalIssuesDetected: 1,
+      issues: [{{
+        id: 'iss_1',
+        ruleId: 'grammar-modal-of',
+        category: 'grammar',
+        severity: 'error',
+        title: 'Use "have" instead of "of"',
+        message: 'Use "have" after modal verbs.',
+        explanation: 'After modal verbs like "should", use "have", not "of".',
+        offsetStart: 0,
+        offsetEnd: Math.min(9, text.length),
+        line: 1,
+        column: 1,
+        matchedText: text.slice(0, Math.min(9, text.length)),
+        contextSnippet: text.slice(0, 40),
+        replacements: ['should have'],
+        safeAutoFix: true,
+      }}],
+      counts: {{ spelling: 0, grammar: 1, sentence: 0, punctuation: 0, clarity: 0 }},
+      scores: {{ overall: 89, correctness: 86, clarity: 92, engagement: 90, delivery: 91 }},
+      metrics: {{ wordCount: 95, charCount: text.length, sentenceCount: 6, paragraphCount: 3, avgSentenceLength: 15.8, readingTimeMinutes: 1, fleschReadingEase: 68.2, fleschKincaidGrade: 7.4, passiveVoiceCount: 1, passiveVoicePercent: 17, vocabularyRichness: 74, detectedTone: 'Analytical & Structured' }},
+      dictionaryStats: {{ dictionarySize: 235929, customWordsCount: 0, source: 'wispcheck-dict.txt.gz' }},
+    }}),
+    proofreadFile: async () => ({{ filePath: '', fileName: '', byteSize: 0, text: '', result: null }}),
+    applyWispCheckFixes: async (text) => ({{ text, appliedCount: 0 }}),
+    askWispCheck: async () => ({{ reply: 'WispCheck runs 100% locally inside Wisp Desktop and as an InSync Docs add-on.' }}),
+    addWispCheckWord: async () => ({{ running: false, installed: true, addonEnabledInInsync: true, dataDir: '/Users/udaypb/Library/Application Support/wisp-desktop/wisp-check', dictionarySize: 235929, customWords: ['WispCheck'], ignoredRuleIds: [], historyCount: 0, systemReport: {{ ready: true, checks: [] }} }}),
+    removeWispCheckWord: async () => ({{ running: false, installed: true, addonEnabledInInsync: true, dataDir: '/Users/udaypb/Library/Application Support/wisp-desktop/wisp-check', dictionarySize: 235929, customWords: [], ignoredRuleIds: [], historyCount: 0, systemReport: {{ ready: true, checks: [] }} }}),
+    toggleWispCheckIgnoredRule: async () => ({{ running: false, installed: true, addonEnabledInInsync: true, dataDir: '/Users/udaypb/Library/Application Support/wisp-desktop/wisp-check', dictionarySize: 235929, customWords: [], ignoredRuleIds: [], historyCount: 0, systemReport: {{ ready: true, checks: [] }} }}),
+    listWispCheckHistory: async () => [],
+    clearWispCheckHistory: async () => [],
+    listInsyncDocsForWispCheck: async () => ({{ ok: true, documents: [{{ documentId: 'doc_1', title: 'Architecture Spec' }}] }}),
+    loadInsyncDocForWispCheck: async () => ({{ ok: true, documentId: 'doc_1', title: 'Architecture Spec', markdown: '# Architecture Spec\\n\\nSample content.' }}),
+    saveInsyncDocFromWispCheck: async () => ({{ ok: true }}),
+    commentInsyncDocFromWispCheck: async () => ({{ ok: true }}),
+    setWispCheckInsyncAddon: async () => ({{ running: false, installed: true, addonEnabledInInsync: true, dataDir: '/Users/udaypb/Library/Application Support/wisp-desktop/wisp-check', dictionarySize: 235929, customWords: [], ignoredRuleIds: [], historyCount: 0, systemReport: {{ ready: true, checks: [] }} }}),
+    installApp: async (appId) => {{
+      record('installApp', [appId]);
+      return settings;
+    }},
+    uninstallApp: async (appId) => {{
+      record('uninstallApp', [appId]);
+      return settings;
     }},
     startInsyncBackend: async () => {{
       record('startInsyncBackend', []);
@@ -819,7 +1077,8 @@ def verify_wisp(
                 page.on("pageerror", lambda err: page_errors.append(str(err)))
 
                 page.goto(f"{base_url}/?view=wisp", wait_until="networkidle")
-                page.get_by_text("WISP").first.wait_for(state="visible", timeout=5000)
+                page.get_by_text("WISP OMNIGLASS").first.wait_for(state="visible", timeout=5000)
+                page.get_by_text("Surface Intensity").first.wait_for(state="visible", timeout=5000)
 
                 geom = page.evaluate(
                     """() => {
@@ -861,27 +1120,24 @@ def verify_wisp(
                     f"Wisp {scheme} {vp_name} BrowserHost must not add border-y: {geom}",
                 )
 
-                # Regression: BrowserPane at 420x560 must fit Codex tab completely within strip (not cut in half)
+                # Verify Web AI aggregator tabs fit and no explicit Codex tab is surfaced
                 if vp_name == "min" and scheme == "dark":
                     strip_check = page.evaluate(
                         """() => {
                           const strip = document.querySelector('nav[aria-label="AI providers"]') || document.querySelector('.drag-region')?.nextElementSibling;
-                          const scrollArea = strip?.querySelector('.overflow-x-auto') || strip;
-                          const codexBtn = [...(strip?.querySelectorAll('button') || [])].find((b) => /codex/i.test(b.textContent || ''));
-                          if (!strip || !scrollArea || !codexBtn) return { ok: false, reason: 'missing strip or Codex tab' };
-                          const sr = scrollArea.getBoundingClientRect();
-                          const cr = codexBtn.getBoundingClientRect();
+                          const btns = [...(strip?.querySelectorAll('button') || [])];
+                          const hasCodex = btns.some((b) => /codex/i.test(b.textContent || '') || /codex/i.test(b.getAttribute('aria-label') || ''));
+                          const perpBtn = btns.find((b) => /perp/i.test(b.textContent || ''));
+                          const sr = (strip?.querySelector('.overflow-x-auto') || strip)?.getBoundingClientRect();
+                          const pr = perpBtn?.getBoundingClientRect();
                           return {
-                            ok: cr.left >= sr.left - 1 && cr.right <= sr.right + 1 && cr.width >= 40,
-                            stripRight: Math.round(sr.right),
-                            codexLeft: Math.round(cr.left),
-                            codexRight: Math.round(cr.right),
-                            codexWidth: Math.round(cr.width),
+                            ok: Boolean(strip && sr && pr && !hasCodex && pr.left >= sr.left - 1 && pr.right <= sr.right + 1),
+                            hasCodex,
                           };
                         }"""
                     )
-                    wisp_metrics["regressions"]["browserPaneCodexTab420"] = strip_check
-                    check(strip_check.get("ok", False), f"BrowserPane Codex tab clipped/cut off at 420x560: {strip_check}")
+                    wisp_metrics["regressions"]["browserPaneNoCodex420"] = strip_check
+                    check(strip_check.get("ok", False), f"BrowserPane check failed at 420x560: {strip_check}")
 
                 sync_calls = page.evaluate(
                     "() => window.__wispCalls.filter(c => c.method === 'syncBrowserBounds')"
@@ -922,57 +1178,11 @@ def verify_wisp(
                 if vp_name in ("min", "default"):
                     save_shot(page, f"wisp-{scheme}-{vp_name}", shots)
 
-                # Regression: CodexPanel immediate 0ms bounds check at 420x560 and 440x680
-                if vp_name in ("min", "default") and scheme == "dark":
-                    codex_0ms = page.evaluate(
-                        """() => {
-                          const btns = [...document.querySelectorAll('button')];
-                          const codexBtn = btns.find((b) => /codex/i.test(b.textContent || '') || /codex/i.test(b.getAttribute('aria-label') || ''));
-                          if (!codexBtn) return { ok: false, reason: 'Codex tab not found' };
-                          codexBtn.click();
-                          // Measure immediately after React synchronous commit / microtask without waiting for timers
-                          return new Promise((resolve) => {
-                            Promise.resolve().then(() => {
-                              const vw = window.innerWidth;
-                              const targets = {
-                                start: document.querySelector('button[title="Start Codex session"]'),
-                                stop: document.querySelector('button[title="Stop Codex session"]'),
-                                focus: document.querySelector('button[title="Focus Codex terminal"]'),
-                                send: document.querySelector('button[title="Send prompt to Codex (Enter)"]'),
-                              };
-                              const boxes = {};
-                              let allInside = true;
-                              for (const [k, el] of Object.entries(targets)) {
-                                if (!el) {
-                                  boxes[k] = null;
-                                  allInside = false;
-                                  continue;
-                                }
-                                const r = el.getBoundingClientRect();
-                                boxes[k] = {
-                                  left: Math.round(r.left),
-                                  right: Math.round(r.right),
-                                  width: Math.round(r.width),
-                                  height: Math.round(r.height),
-                                };
-                                if (r.width < 20 || r.right > vw + 1 || r.left < -1) allInside = false;
-                              }
-                              resolve({ ok: allInside, vw, boxes });
-                            });
-                          });
-                        }"""
-                    )
-                    wisp_metrics["regressions"][f"codex0ms_{vp_name}"] = codex_0ms
-                    check(
-                        codex_0ms.get("ok", False),
-                        f"CodexPanel {vp_name} ({w}x{h}) 0ms overflow/clipping before FitAddon: {codex_0ms}",
-                    )
-
                 check(not page_errors, f"Wisp {scheme} {vp_name} page errors: {page_errors}")
                 context.close()
 
         # 2. Interactive & overlay visibility synchronization suite + regressions at min 420x560 (dark)
-        #    Plus Settings/Codex/Popovers layout & contrast audit in BOTH dark and light
+        #    Plus Settings/Intensity/Popovers layout & contrast audit in BOTH dark and light
         for scheme in ("dark", "light"):
             bg = "#09090b" if scheme == "dark" else "#ffffff"
             context = browser.new_context(viewport={"width": 420, "height": 560}, color_scheme=scheme)
@@ -980,7 +1190,23 @@ def verify_wisp(
             page.add_init_script(build_wisp_shim_script())
             try:
                 page.goto(f"{base_url}/?view=wisp", wait_until="networkidle")
-                page.get_by_text("WISP").first.wait_for(state="visible")
+                page.get_by_text("WISP OMNIGLASS").first.wait_for(state="visible")
+                page.get_by_text("Surface Intensity").first.wait_for(state="visible")
+                audit_surface_state(page, "Wisp OmniGlass Center Intensity Overlay", scheme, bg, 1.0, failures, wisp_metrics["surfaces"])
+
+                if scheme == "dark":
+                    # Test intensity slider presets & dismissal
+                    page.get_by_role("button", name="Translucent").click()
+                    page.get_by_text("45% · Translucent").wait_for(state="visible")
+                    page.get_by_role("button", name="Opaque").click()
+                    page.get_by_text("100% · Opaque").wait_for(state="visible")
+                page.get_by_role("button", name=re.compile(r"continue to ai browser", re.I)).click()
+                page.get_by_text("Surface Intensity").wait_for(state="hidden")
+                if scheme == "dark":
+                    vis_calls = page.evaluate(
+                        "() => window.__wispCalls.filter(c => c.method === 'setBrowserVisible').map(c => c.args[0])"
+                    )
+                    check(bool(vis_calls and vis_calls[-1] is True), f"Dismissing intensity overlay did not restore setBrowserVisible(true): {vis_calls}")
 
                 if scheme == "dark":
                     for label in ("Claude", "Gemini", "Perp", "ChatGPT"):
@@ -1053,12 +1279,12 @@ def verify_wisp(
 
                 # Settings overlay audit + Default Service sync check
                 page.locator('button[title*="Settings" i], button[aria-label*="Settings" i]').first.click()
-                page.get_by_text(re.compile(r"wisp settings", re.I)).wait_for(state="visible")
+                page.get_by_text(re.compile(r"wisp omniglass settings", re.I)).wait_for(state="visible")
                 audit_surface_state(page, "Wisp Settings Overlay", scheme, bg, 0.88, failures, wisp_metrics["surfaces"])
                 if scheme == "dark":
                     settings_audit = page.evaluate(
                         """() => {
-                          const title = [...document.querySelectorAll('h1, h2, h3')].find(el => /wisp settings/i.test(el.textContent?.trim() || ''));
+                          const title = [...document.querySelectorAll('h1, h2, h3')].find(el => /wisp omniglass settings/i.test(el.textContent?.trim() || ''));
                           const header = title?.closest('.drag-region');
                           const closeBtn = document.querySelector('button[title*="Close settings" i], button[aria-label*="Close settings" i]');
                           const closeStyle = closeBtn ? getComputedStyle(closeBtn) : null;
@@ -1093,7 +1319,7 @@ def verify_wisp(
                     save_shot(page, "wisp-settings-light", shots)
 
                 page.keyboard.press("Escape")
-                page.get_by_text(re.compile(r"wisp settings", re.I)).wait_for(state="hidden")
+                page.get_by_text(re.compile(r"wisp omniglass settings", re.I)).wait_for(state="hidden")
 
                 if scheme == "dark":
                     claude_pressed = page.get_by_role("button", name=re.compile(r"^(?:Switch to )?Claude$", re.I)).get_attribute("aria-pressed")
@@ -1102,33 +1328,6 @@ def verify_wisp(
                         claude_pressed == "true",
                         f"Changing Default Service to 'claude' in Settings did not update BrowserPane active tab (aria-pressed={claude_pressed})",
                     )
-
-                # Codex tab audit
-                page.evaluate("window.__resetWispCalls()")
-                page.get_by_role("button", name=re.compile(r"Codex", re.I)).first.click()
-                page.get_by_placeholder("Paste prompt").wait_for(state="visible")
-                audit_surface_state(page, "Wisp CodexPanel", scheme, bg, 0.88, failures, wisp_metrics["surfaces"])
-
-                if scheme == "dark":
-                    sync_after_codex = page.evaluate(
-                        "() => window.__wispCalls.filter(c => c.method === 'syncBrowserBounds')"
-                    )
-                    for c in sync_after_codex:
-                        b = c["args"][0]
-                        check(
-                            b["height"] > 0 and b.get("width", 1) > 0,
-                            f"BrowserHost ResizeObserver emitted 0x0 syncBrowserBounds on Codex tab: {b}",
-                        )
-
-                    page.locator('button[title="Start Codex session"]').click()
-                    page.get_by_text("Running").wait_for(state="visible")
-                    prompt_input = page.get_by_placeholder("Paste prompt")
-                    prompt_input.fill("git status")
-                    page.locator('button[title="Send prompt to Codex (Enter)"]').click()
-                    codex_writes = page.evaluate(
-                        "() => window.__wispCalls.filter(c => c.method === 'writeCodex').map(c => c.args[0])"
-                    )
-                    check(any("git status" in w for w in codex_writes), f"Codex prompt send did not call writeCodex: {codex_writes}")
 
                     esc_default_prevented = page.evaluate(
                         """() => {
@@ -1142,7 +1341,12 @@ def verify_wisp(
                         }"""
                     )
                     check(esc_default_prevented is False, "App.tsx must NOT call preventDefault() on Escape when no overlay is open")
-                    save_shot(page, "wisp-codex-dark", shots)
+
+                    # Header button re-opens centered intensity animation
+                    page.locator('button[aria-label="Surface intensity"]').click()
+                    page.get_by_text("Surface Intensity").wait_for(state="visible")
+                    page.keyboard.press("Escape")
+                    page.get_by_text("Surface Intensity").wait_for(state="hidden")
 
                     # Regression: Header with splitActive + Click-Through + Captured simultaneously at 420x560
                     page.get_by_role("button", name=re.compile(r"^(?:Switch to )?ChatGPT$", re.I)).click()
@@ -1208,6 +1412,93 @@ def verify_wisp(
     report["wisp"] = wisp_metrics
 
 
+def verify_graphwisp(
+    playwright_inst: Any,
+    base_url: str,
+    report: dict[str, Any],
+    failures: list[str],
+    shots: list[str],
+) -> None:
+    gw_metrics: dict[str, Any] = {"viewports": [], "contrast": [], "surfaces": []}
+    browser = launch_chromium(playwright_inst)
+    try:
+        for scheme in ("dark", "light"):
+            bg = "#09090b" if scheme == "dark" else "#ffffff"
+            context = browser.new_context(viewport={"width": 1240, "height": 800}, color_scheme=scheme)
+            page = context.new_page()
+            page.add_init_script(build_wisp_shim_script(initial_needs_profile=False))
+            page_errors: list[str] = []
+            page.on("pageerror", lambda err: page_errors.append(str(err)))
+
+            page.goto(f"{base_url}/?view=graphwisp", wait_until="networkidle")
+            page.get_by_role("heading", name="Wisp Notes").wait_for(state="visible", timeout=5000)
+
+            audit_surface_state(page, "GraphWisp Studio", scheme, bg, 1.0, failures, gw_metrics["surfaces"])
+            if scheme == "dark":
+                page.get_by_placeholder("Search nodes… (⌘K)").fill("Architecture")
+                page.locator("button", has_text="Architecture Overview").first.click()
+                page.get_by_text("CITATIONS (1)").wait_for(state="visible", timeout=2000)
+                page.get_by_role("button", name="Path", exact=True).click()
+                page.get_by_text("PATH FINDER").wait_for(state="visible", timeout=2000)
+                save_shot(page, "graphwisp-studio-dark", shots)
+                page.get_by_role("button", name="Wiki", exact=True).click()
+                page.get_by_text("Wisp Notes — Knowledge Wiki Index").wait_for(state="visible", timeout=2000)
+                page.get_by_role("button", name="Wisp Mesh").first.click()
+                page.get_by_text("Wisp Mesh routes tools across local apps.").first.wait_for(state="visible", timeout=2000)
+                audit_surface_state(page, "GraphWisp Wiki Mode", scheme, bg, 1.0, failures, gw_metrics["surfaces"])
+                save_shot(page, "graphwisp-wiki-dark", shots)
+            else:
+                save_shot(page, "graphwisp-studio-light", shots)
+
+            if page_errors:
+                failures.append(f"GraphWisp {scheme} page errors: {page_errors}")
+            context.close()
+    finally:
+        browser.close()
+    report["graphwisp"] = gw_metrics
+
+
+def verify_wispcheck(
+    playwright_inst: Any,
+    base_url: str,
+    report: dict[str, Any],
+    failures: list[str],
+    shots: list[str],
+) -> None:
+    wc_metrics: dict[str, Any] = {"surfaces": []}
+    browser = launch_chromium(playwright_inst)
+    try:
+        for scheme in ("dark", "light"):
+            bg = "#09090b" if scheme == "dark" else "#ffffff"
+            context = browser.new_context(viewport={"width": 1240, "height": 800}, color_scheme=scheme)
+            page = context.new_page()
+            page.add_init_script(build_wisp_shim_script(initial_needs_profile=False))
+            page_errors: list[str] = []
+            page.on("pageerror", lambda err: page_errors.append(str(err)))
+
+            page.goto(f"{base_url}/?view=wispcheck", wait_until="networkidle")
+            page.get_by_text("WispCheck", exact=True).wait_for(state="visible", timeout=5000)
+            page.get_by_text('Use "have" instead of "of"').wait_for(state="visible", timeout=5000)
+
+            audit_surface_state(page, "WispCheck Studio", scheme, bg, 1.0, failures, wc_metrics["surfaces"])
+            if scheme == "dark":
+                save_shot(page, "wispcheck-studio-dark", shots)
+                page.get_by_role("button", name="Ask WispCheck", exact=True).click()
+                page.get_by_role("button", name="How is WispCheck managed?").click()
+                page.get_by_text("100% locally inside Wisp Desktop", exact=False).wait_for(state="visible", timeout=2000)
+                page.get_by_role("button", name="Manage", exact=True).click()
+                page.get_by_text("System Requirements", exact=True).wait_for(state="visible", timeout=2000)
+            else:
+                save_shot(page, "wispcheck-studio-light", shots)
+
+            if page_errors:
+                failures.append(f"WispCheck {scheme} page errors: {page_errors}")
+            context.close()
+    finally:
+        browser.close()
+    report["wispcheck"] = wc_metrics
+
+
 def main() -> int:
     httpd, port = start_dist_server()
     base_url = f"http://127.0.0.1:{port}"
@@ -1218,6 +1509,8 @@ def main() -> int:
         with sync_playwright() as p:
             verify_launcher(p, base_url, report, failures, shots)
             verify_wisp(p, base_url, report, failures, shots)
+            verify_graphwisp(p, base_url, report, failures, shots)
+            verify_wispcheck(p, base_url, report, failures, shots)
         ok = len(failures) == 0
         payload = {"ok": ok, "failureCount": len(failures), "failures": failures, "report": report}
         print(json.dumps(payload, indent=2))

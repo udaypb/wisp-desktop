@@ -1,4 +1,6 @@
 import { globalShortcut, BrowserWindow } from 'electron'
+import { store } from './store.js'
+import { applyWindowOpacity } from './windowManager.js'
 
 let clickThrough = false
 
@@ -34,14 +36,14 @@ export function registerShortcuts(win: BrowserWindow) {
   })
 
   safeRegister('Option+Command+]', () => {
-    const opacity = Math.min(1, win.getOpacity() + 0.1)
-    win.setOpacity(opacity)
+    const opacity = applyWindowOpacity(win, win.getOpacity() + 0.1)
+    store.set('opacity', opacity)
     win.webContents.send('opacity-changed', opacity)
   })
 
   safeRegister('Option+Command+[', () => {
-    const opacity = Math.max(0.1, win.getOpacity() - 0.1)
-    win.setOpacity(opacity)
+    const opacity = applyWindowOpacity(win, win.getOpacity() - 0.1)
+    store.set('opacity', opacity)
     win.webContents.send('opacity-changed', opacity)
   })
 }

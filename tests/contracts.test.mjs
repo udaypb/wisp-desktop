@@ -51,10 +51,59 @@ const REQUIRED_PRELOAD_METHODS = [
   'launchInsync',
   'closeInsync',
   'getInsyncStatus',
+  'launchGraphWisp',
+  'closeGraphWisp',
+  'getGraphWispStatus',
+  'pickGraphWispTargets',
+  'pickGraphWispDataDir',
+  'listGraphWispGraphs',
+  'loadGraphWispGraph',
+  'indexGraphWispTargets',
+  'rebuildGraphWispGraph',
+  'queryGraphWisp',
+  'enrichGraphWisp',
+  'curateGraphWisp',
+  'deleteGraphWisp',
+  'exportGraphWisp',
+  'toggleGraphWispWatch',
+  'listGraphWispWiki',
+  'readGraphWispWikiPage',
+  'grepGraphWispWiki',
+  'openGraphWispWikiDir',
+  'syncGraphWispToInsync',
+  'sendGraphWispToAi',
+  'launchWispCheck',
+  'closeWispCheck',
+  'getWispCheckStatus',
+  'pickWispCheckFile',
+  'pickWispCheckDataDir',
+  'proofreadText',
+  'proofreadFile',
+  'applyWispCheckFixes',
+  'askWispCheck',
+  'addWispCheckWord',
+  'removeWispCheckWord',
+  'toggleWispCheckIgnoredRule',
+  'listWispCheckHistory',
+  'clearWispCheckHistory',
+  'listInsyncDocsForWispCheck',
+  'loadInsyncDocForWispCheck',
+  'saveInsyncDocFromWispCheck',
+  'commentInsyncDocFromWispCheck',
+  'setWispCheckInsyncAddon',
+  'installApp',
+  'uninstallApp',
   'startInsyncBackend',
   'stopInsyncBackend',
   'getInsyncBackendStatus',
   'pickInsyncFolder',
+  'getMeshStatus',
+  'syncMeshApps',
+  'listMeshTools',
+  'callMeshTool',
+  'callMeshApi',
+  'registerMeshApp',
+  'orchestrateMesh',
   'openPath',
   'focusLauncher',
   'openExternal',
@@ -565,4 +614,637 @@ test('RemoteServer: preserves all HTTP routes, RemoteAction responses, and requi
     ['service', 'claude'],
     ['codex'],
   ])
+})
+
+test('WispMesh & ThinOrchestrator: federates local, direct-api, and upstream MCP apps and orchestrates across them', async () => {
+  const meshUrl = pathToFileURL(path.join(DIST_ELECTRON, 'wispMesh.js')).href
+  const orchUrl = pathToFileURL(path.join(DIST_ELECTRON, 'thinOrchestrator.js')).href
+
+  const res = await runWithMockedElectron(`
+    const { Readable } = await import('node:stream');
+    const mesh = await import(${JSON.stringify(meshUrl)});
+    const orch = await import(${JSON.stringify(orchUrl)});
+
+    // Helper to invoke mesh HTTP handler in-memory (sandbox-safe without TCP bind)
+    async function invokeMeshHttp(method, urlPath, headers = {}, bodyObj) {
+      const rawBody = bodyObj !== undefined ? Buffer.from(JSON.stringify(bodyObj)) : Buffer.alloc(0);
+      const req = Readable.from(rawBody.length ? [rawBody] : []);
+      req.method = method;
+      req.url = urlPath;
+      req.headers = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
+
+      return await new Promise((resolve) => {
+        let statusCode = 200;
+        const resHeaders = {};
+        const chunks = [];
+        const res = {
+          headersSent: false,
+          writableEnded: false,
+          writeHead(code, hdrs = {}) {
+            statusCode = code;
+            this.headersSent = true;
+            for (const [k, v] of Object.entries(hdrs)) resHeaders[k.toLowerCase()] = v;
+          },
+          write(chunk) {
+            chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
+          },
+          end(chunk) {
+            if (chunk) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
+            this.writableEnded = true;
+            const text = Buffer.concat(chunks).toString('utf-8');
+            let json = null;
+            try { json = text ? JSON.parse(text) : null; } catch {}
+            resolve({ status: statusCode, headers: resHeaders, text, json });
+          },
+        };
+        mesh.handleMeshHttpRequest(req, res);
+      });
+    }
+
+    // Mock fetch routing local app Direct API, upstream MCP server, and thin LLM endpoint
+    let llmTurn = 0;
+    const upstreamSid = 'upstream-sid-1';
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async (input, init = {}) => {
+      const url = new URL(typeof input === 'string' ? input : input.url);
+      const headers = Object.fromEntries(
+        Object.entries(init.headers || {}).map(([k, v]) => [k.toLowerCase(), v]),
+      );
+
+      if (url.origin === 'http://pdf-mock.local') {
+        if (headers['x-app-secret'] !== 'pdf-secret') {
+          return new Response(JSON.stringify({ error: 'missing_secret' }), { status: 401 });
+        }
+        if (url.pathname === '/extract') {
+          return new Response(
+            JSON.stringify({ file: url.searchParams.get('file'), text: 'Auth uses JWT tokens.' }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        return new Response('Not found', { status: 404 });
+      }
+
+      if (url.origin === 'http://graph-mock.local') {
+        if (headers.authorization !== 'Bearer graph-token') {
+          return new Response('Unauthorized', { status: 401 });
+        }
+        const body = JSON.parse(init.body || '{}');
+        if (body.method === 'initialize') {
+          return new Response(
+            JSON.stringify({ jsonrpc: '2.0', id: body.id, result: { protocolVersion: '2025-03-26', capabilities: { tools: {} } } }),
+            { status: 200, headers: { 'content-type': 'application/json', 'mcp-session-id': upstreamSid } },
+          );
+        }
+        if (body.method === 'notifications/initialized') {
+          return new Response('', { status: 202 });
+        }
+        if (body.method === 'tools/list') {
+          return new Response(
+            JSON.stringify({
+              jsonrpc: '2.0',
+              id: body.id,
+              result: {
+                tools: [{
+                  name: 'graph.upsert_fact',
+                  description: 'Store an extracted fact node in the local knowledge graph.',
+                  inputSchema: { type: 'object', properties: { fact: { type: 'string' } }, required: ['fact'] },
+                }],
+              },
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        if (body.method === 'tools/call') {
+          return new Response(
+            JSON.stringify({
+              jsonrpc: '2.0',
+              id: body.id,
+              result: { content: [{ type: 'text', text: JSON.stringify({ stored: body.params?.arguments?.fact }) }] },
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
+      }
+
+      if (url.origin === 'http://127.0.0.1:49999') {
+        const body = JSON.parse(init.body || '{}');
+        llmTurn += 1;
+        if (llmTurn === 1) {
+          return new Response(JSON.stringify({
+            choices: [{
+              message: {
+                content: null,
+                tool_calls: [{
+                  id: 'call_1',
+                  type: 'function',
+                  function: { name: 'pdf__extract', arguments: JSON.stringify({ file: 'spec.pdf' }) },
+                }],
+              },
+            }],
+          }), { status: 200, headers: { 'content-type': 'application/json' } });
+        }
+        if (llmTurn === 2) {
+          const toolMsg = body.messages.find((m) => m.role === 'tool');
+          const extracted = JSON.parse(toolMsg.content);
+          return new Response(JSON.stringify({
+            choices: [{
+              message: {
+                content: null,
+                tool_calls: [{
+                  id: 'call_2',
+                  type: 'function',
+                  function: { name: 'graph__upsert_fact', arguments: JSON.stringify({ fact: extracted.text }) },
+                }],
+              },
+            }],
+          }), { status: 200, headers: { 'content-type': 'application/json' } });
+        }
+        return new Response(JSON.stringify({
+          choices: [{ message: { content: 'Extracted from spec.pdf and stored in graph.' } }],
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+
+      return origFetch(input, init);
+    };
+
+    const hubStatus = mesh.getWispMeshStatus();
+    mesh.registerHostedApp({
+      id: 'wisp-local',
+      name: 'Wisp Local',
+      localTools: [{
+        name: 'wisp.ping',
+        description: 'Return pong',
+        inputSchema: { type: 'object', properties: {} },
+        handler: () => ({ pong: true }),
+      }],
+    });
+    mesh.registerHostedApp({
+      id: 'pdf-mock',
+      name: 'PDF Mock',
+      directApi: { baseUrl: 'http://pdf-mock.local', headers: { 'x-app-secret': 'pdf-secret' } },
+      httpTools: [{
+        name: 'pdf.extract',
+        description: 'Extract text from PDF',
+        inputSchema: { type: 'object', properties: { file: { type: 'string' } }, required: ['file'] },
+        method: 'GET',
+        path: '/extract',
+      }],
+    });
+    mesh.registerHostedApp({
+      id: 'graph-mock',
+      name: 'Graph Mock',
+      mcp: { url: 'http://graph-mock.local/mcp', headers: { Authorization: 'Bearer graph-token' } },
+    });
+
+    await mesh.syncAllHostedApps();
+
+    const authHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer ' + hubStatus.token,
+    };
+
+    // Unauthenticated call must be rejected with 401
+    const unauthRes = await invokeMeshHttp('GET', '/api/apps');
+
+    // Test MCP initialize -> tools/list -> tools/call over Hub HTTP handler
+    const initRes = await invokeMeshHttp('POST', '/mcp', authHeaders, {
+      jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' },
+    });
+    const hubSid = initRes.headers['mcp-session-id'];
+    const listRes = await invokeMeshHttp('POST', '/mcp', { ...authHeaders, 'mcp-session-id': hubSid }, {
+      jsonrpc: '2.0', id: 2, method: 'tools/list',
+    });
+    const mcpPingRes = await invokeMeshHttp('POST', '/mcp', { ...authHeaders, 'mcp-session-id': hubSid }, {
+      jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'wisp.ping', arguments: {} },
+    });
+
+    // Test Direct API app-to-app bridge
+    const bridgeRes = await invokeMeshHttp('GET', '/api/bridge/pdf-mock/extract?file=spec.pdf', {
+      Authorization: 'Bearer ' + hubStatus.token,
+    });
+
+    // Test Thin Orchestrator across direct-api + upstream mcp (local OpenAI-compatible endpoint needs no API key)
+    const orchRes = await orch.runThinOrchestrator('Extract spec.pdf and store the fact in graph', {
+      baseUrl: 'http://127.0.0.1:49999',
+      model: 'mock-thin-model',
+    });
+
+    // Remote orchestrator endpoint without API key must fail cleanly
+    const remoteNoKey = await orch.runThinOrchestrator('Hello', {
+      baseUrl: 'https://api.openai.com/v1',
+    });
+
+    console.log(JSON.stringify({
+      unauthStatus: unauthRes.status,
+      toolNames: listRes.json.result.tools.map((t) => t.name),
+      mcpPingText: mcpPingRes.json.result.content[0].text,
+      bridgeRes: bridgeRes.json,
+      orchRes,
+      remoteNoKeyOk: remoteNoKey.ok,
+    }));
+  `)
+
+  assert.equal(res.unauthStatus, 401)
+  assert.ok(res.toolNames.includes('wisp.mesh.list_apps'))
+  assert.ok(res.toolNames.includes('wisp.mesh.call_api'))
+  assert.ok(res.toolNames.includes('wisp.ping'))
+  assert.ok(res.toolNames.includes('pdf.extract'))
+  assert.ok(res.toolNames.includes('graph.upsert_fact'))
+  assert.equal(JSON.parse(res.mcpPingText).pong, true)
+  assert.equal(res.bridgeRes.text, 'Auth uses JWT tokens.')
+  assert.equal(res.orchRes.ok, true)
+  assert.equal(res.orchRes.answer, 'Extracted from spec.pdf and stored in graph.')
+  assert.equal(res.orchRes.steps.length, 2)
+  assert.equal(res.orchRes.steps[0].tool, 'pdf.extract')
+  assert.equal(res.orchRes.steps[0].transport, 'direct-api')
+  assert.equal(res.orchRes.steps[1].tool, 'graph.upsert_fact')
+  assert.equal(res.orchRes.steps[1].transport, 'mcp')
+  assert.equal(res.remoteNoKeyOk, false)
+})
+
+test('GraphWispEngine: indexes mixed folder, excludes secrets, finds paths, packs citations, and applies curations', async () => {
+  const gwUrl = pathToFileURL(path.join(DIST_ELECTRON, 'graphWispEngine.js')).href
+  const os = await import('node:os')
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'graphwisp-test-'))
+  try {
+    const docsDir = path.join(tmpRoot, 'notes')
+    const srcDir = path.join(tmpRoot, 'src')
+    const storageDir = path.join(tmpRoot, 'storage')
+    fs.mkdirSync(docsDir, { recursive: true })
+    fs.mkdirSync(srcDir, { recursive: true })
+
+    fs.writeFileSync(
+      path.join(docsDir, 'architecture.md'),
+      [
+        '---',
+        'title: Wisp Architecture',
+        'tags: [architecture, mcp]',
+        '---',
+        '# Wisp Architecture',
+        '',
+        'The `WispMeshHub` coordinates local tools using [[auth-spec]] and `TokenVault`.',
+        'See [Code Entry](../src/mesh.ts).',
+      ].join('\n'),
+    )
+    fs.writeFileSync(
+      path.join(docsDir, 'auth-spec.md'),
+      [
+        '# Authentication Spec',
+        '',
+        '`TokenVault` issues ephemeral local bearer tokens for `WispMeshHub` clients. #security',
+      ].join('\n'),
+    )
+    fs.writeFileSync(
+      path.join(srcDir, 'mesh.ts'),
+      [
+        "import { verifyToken } from './auth'",
+        'export class WispMeshHub {',
+        '  start() { return verifyToken() }',
+        '}',
+      ].join('\n'),
+    )
+    fs.writeFileSync(
+      path.join(srcDir, 'auth.ts'),
+      ['export function verifyToken() {', '  return true', '}'].join('\n'),
+    )
+    // Sensitive secret file must never be indexed
+    fs.writeFileSync(path.join(tmpRoot, '.env'), 'OPENAI_API_KEY=sk-super-secret-value\n')
+
+    const {
+      scanLocalPaths,
+      buildKnowledgeGraph,
+      queryKnowledgeGraph,
+      exportGraphMarkdownMOC,
+      exportGraphMermaid,
+      GraphWispStorage,
+      applyCurationOverlay,
+    } = await import(gwUrl)
+
+    const scanned = scanLocalPaths([tmpRoot])
+    assert.equal(scanned.sourceType, 'local_folder')
+    assert.equal(scanned.documents.length, 4)
+    assert.ok(!scanned.documents.some((d) => d.path.includes('.env')), '.env must be excluded from scan')
+
+    const graph = buildKnowledgeGraph({
+      name: 'Test Workspace',
+      rootPathLabel: tmpRoot,
+      sourceType: scanned.sourceType,
+      sourcePaths: [tmpRoot],
+      documents: scanned.documents,
+    })
+
+    assert.equal(graph.summary.documentCount, 4)
+    assert.ok(graph.nodes.some((n) => n.type === 'symbol' && n.label === 'WispMeshHub'))
+    assert.ok(graph.nodes.some((n) => n.type === 'tag' && n.label === '#security'))
+    assert.ok(graph.edges.some((e) => e.type === 'IMPORTS'))
+    assert.ok(graph.edges.some((e) => e.type === 'LINKS_TO'))
+
+    const archDoc = graph.nodes.find((n) => n.type === 'document' && n.label === 'Wisp Architecture')
+    const authFileDoc = graph.nodes.find((n) => n.type === 'document' && n.canonicalKey.endsWith('auth.ts'))
+    assert.ok(archDoc && authFileDoc)
+
+    const pathRes = queryKnowledgeGraph(graph, {
+      mode: 'path',
+      nodeId: archDoc.id,
+      targetNodeId: authFileDoc.id,
+    })
+    assert.ok(pathRes.pathNodeIds.length >= 3, 'Should find multi-hop path from architecture.md -> mesh.ts -> auth.ts')
+
+    const packRes = queryKnowledgeGraph(graph, {
+      mode: 'context_pack',
+      query: 'TokenVault',
+      depth: 2,
+      tokenBudget: 1500,
+    })
+    assert.ok(packRes.contextPack.includes('WispMeshHub') || packRes.contextPack.includes('TokenVault'))
+    assert.ok(packRes.contextPack.includes('Grounded Citations'))
+
+    const storage = new GraphWispStorage(storageDir)
+    storage.saveGraph(graph)
+    assert.equal(storage.listIndex().length, 1)
+
+    const curated = applyCurationOverlay(graph, {
+      graphId: graph.graphId,
+      updatedAt: new Date().toISOString(),
+      hiddenNodeIds: ['tag:security'],
+      pinnedNodeIds: [archDoc.id],
+      nodePositions: {},
+      mergedAliases: [],
+      customNodes: [
+        {
+          id: 'note:test',
+          label: 'Remember rotation',
+          canonicalKey: 'remember rotation',
+          type: 'annotation',
+          weight: 0.75,
+          degree: 0,
+          evidence: [],
+        },
+      ],
+      customEdges: [
+        {
+          id: 'edge:RELATES_TO:note:test->' + archDoc.id,
+          source: 'note:test',
+          target: archDoc.id,
+          type: 'RELATES_TO',
+          weight: 0.9,
+          evidence: [],
+        },
+      ],
+    })
+    assert.ok(!curated.nodes.some((n) => n.id === 'tag:security'))
+    assert.ok(curated.nodes.some((n) => n.id === 'note:test'))
+
+    const moc = exportGraphMarkdownMOC(curated)
+    const mermaid = exportGraphMermaid(curated)
+    assert.ok(moc.includes('Knowledge Map'))
+    assert.ok(mermaid.startsWith('flowchart LR'))
+
+    // Verify Karpathy-style Markdown Wiki compilation, lexical grep (no vector store), and append-only log
+    const wikiModUrl = pathToFileURL(path.join(DIST_ELECTRON, 'graphWispWiki.js')).href
+    const { compileKarpathyWiki, listWikiPages, readWikiPage, grepWikiPages } = await import(wikiModUrl)
+    const wikiRes = compileKarpathyWiki(storageDir, curated, { logAction: 'ingest' })
+    assert.ok(wikiRes.pageCount >= 6)
+
+    const listed = listWikiPages(storageDir, curated.graphId)
+    assert.ok(listed.some((p) => p.relPath === 'index.md'))
+    assert.ok(listed.some((p) => p.relPath === 'log.md'))
+    assert.ok(listed.some((p) => p.relPath.startsWith('sources/')))
+    assert.ok(listed.some((p) => p.relPath.startsWith('concepts/')))
+    assert.ok(listed.some((p) => p.relPath.startsWith('clusters/')))
+
+    const indexPage = readWikiPage(storageDir, curated.graphId, 'index.md')
+    assert.ok(indexPage && indexPage.content.includes('[[') && indexPage.content.includes('Bridge Concepts'))
+    const logPage = readWikiPage(storageDir, curated.graphId, 'log.md')
+    assert.ok(logPage && logPage.content.includes('ingest |'))
+
+    const grepMatches = grepWikiPages(storageDir, curated.graphId, 'TokenVault', 10)
+    assert.ok(grepMatches.length >= 1)
+    assert.ok(grepMatches.some((m) => m.relPath.startsWith('concepts/') || m.relPath.startsWith('sources/')))
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true })
+  }
+})
+
+test('GraphWispApp: registers graph-wisp tools in WispMesh and handles graphwisp.graphs.list & context_pack', async () => {
+  const meshUrl = pathToFileURL(path.join(DIST_ELECTRON, 'wispMesh.js')).href
+  const gwAppUrl = pathToFileURL(path.join(DIST_ELECTRON, 'graphWispApp.js')).href
+  const res = await runWithMockedElectron(`
+    const mesh = await import(${JSON.stringify(meshUrl)});
+    const gwApp = await import(${JSON.stringify(gwAppUrl)});
+    gwApp.registerGraphWispInMesh();
+    const tools = mesh.listMeshTools({ appId: 'graph-wisp' }).map((t) => t.name);
+    const listExec = await mesh.callMeshTool('graphwisp.graphs.list', {});
+    console.log(JSON.stringify({ tools, listOk: listExec.ok, hasGraphsArray: Array.isArray(listExec.result?.graphs) }));
+  `)
+
+  assert.ok(res.tools.includes('graphwisp.graphs.list'))
+  assert.ok(res.tools.includes('graphwisp.graphs.build'))
+  assert.ok(res.tools.includes('graphwisp.query'))
+  assert.ok(res.tools.includes('graphwisp.context_pack'))
+  assert.ok(res.tools.includes('graphwisp.curate'))
+  assert.ok(res.tools.includes('graphwisp.wiki.list'))
+  assert.ok(res.tools.includes('graphwisp.wiki.read'))
+  assert.ok(res.tools.includes('graphwisp.wiki.grep'))
+  assert.ok(res.tools.includes('graphwisp.sync_insync'))
+  assert.equal(res.listOk, true)
+  assert.equal(res.hasGraphsArray, true)
+})
+
+test('WispCheckEngine: checks spelling, grammar, sentence formation, clarity, DOCX, and large documents', async () => {
+  const wcUrl = pathToFileURL(path.join(DIST_ELECTRON, 'wispCheckEngine.js')).href
+  const os = await import('node:os')
+  const zlib = await import('node:zlib')
+
+  const res = await runWithMockedElectron(`
+    const wc = await import(${JSON.stringify(wcUrl)});
+
+    const sample = [
+      '# Technical Report',
+      '',
+      'teh quick ` + '`recieve`' + ` fox jumped over a umbrella near an university.',
+      'He dont know why they was late, and we should of went earlier.',
+      'i think you\\'re idea is better then mine, and their is many information here.',
+      'because the build failed.',
+      'The server started, it crashed immediately.',
+      'However the report was written by the team in order to show due to the fact that we had less errors.',
+      '',
+      '\`\`\`ts',
+      'const teh = "recieve should of";',
+      '\`\`\`',
+    ].join('\\n');
+
+    const r1 = wc.analyzeDocument(sample, { markdownAware: true, checkClarity: true, checkPassiveVoice: true });
+    const ruleIds = r1.issues.map((i) => i.ruleId);
+
+    const fixed = wc.applyFixes(sample, r1.issues, { safeOnly: true });
+
+    // Large document test (~125,000 chars / ~18,000 words)
+    const para = 'This paragraph checks whether large documents are processed rapidly on modern desktop hardware without blocking. ';
+    const largeDoc = Array.from({ length: 1100 }, (_, i) => (i % 50 === 0 ? 'teh quick ' + para : para)).join('\\n\\n');
+    let progressEvents = 0;
+    const largeRes = await wc.analyzeDocumentAsync(largeDoc, { markdownAware: true }, () => { progressEvents++; });
+    // Second run should hit paragraph cache and finish near-instantly
+    const cachedRes = await wc.analyzeDocumentAsync(largeDoc, { markdownAware: true });
+
+    const sysReport = wc.getSystemRequirementsReport();
+    const askManage = wc.answerWispCheckQuery('How is WispCheck and the InSync add-on managed?');
+    const askProof = wc.answerWispCheckQuery('Proofread: teh cat should of went home');
+
+    console.log(JSON.stringify({
+      ruleIds,
+      codeUntouched: fixed.text.includes('const teh = "recieve should of";') && fixed.text.includes('\`recieve\`'),
+      appliedCount: fixed.appliedCount,
+      fixedText: fixed.text,
+      largeCharCount: largeDoc.length,
+      largeElapsedMs: largeRes.elapsedMs,
+      cachedElapsedMs: cachedRes.elapsedMs,
+      progressEvents,
+      largeIssuesCount: largeRes.totalIssuesDetected,
+      sysReady: sysReport.ready,
+      dictSize: sysReport.dictionarySize,
+      askManageHasInsync: askManage.reply.includes('InSync') && askManage.reply.includes('MCP'),
+      askProofScore: askProof.proofread?.scores?.overall ?? null,
+    }));
+  `)
+
+  assert.ok(res.ruleIds.includes('spelling-common-typo'))
+  assert.ok(res.ruleIds.includes('grammar-article-an'))
+  assert.ok(res.ruleIds.includes('grammar-article-a'))
+  assert.ok(res.ruleIds.includes('grammar-sva-singular-do'))
+  assert.ok(res.ruleIds.includes('grammar-sva-plural-was'))
+  assert.ok(res.ruleIds.includes('grammar-modal-of'))
+  assert.ok(res.ruleIds.includes('grammar-perfect-participle'))
+  assert.ok(res.ruleIds.includes('sentence-capitalize-i'))
+  assert.ok(res.ruleIds.includes('grammar-then-than'))
+  assert.ok(res.ruleIds.includes('grammar-their-there'))
+  assert.ok(res.ruleIds.includes('sentence-fragment'))
+  assert.ok(res.ruleIds.includes('sentence-comma-splice'))
+  assert.ok(res.ruleIds.includes('punctuation-intro-comma'))
+  assert.ok(res.ruleIds.includes('clarity-in-order-to'))
+  assert.ok(res.ruleIds.includes('clarity-due-to-fact'))
+  assert.ok(res.ruleIds.includes('clarity-passive-voice'))
+  assert.equal(res.codeUntouched, true, 'Code blocks and inline code must not be modified')
+  assert.ok(res.appliedCount >= 8)
+  assert.ok(res.fixedText.includes('an umbrella'))
+  assert.ok(res.fixedText.includes('a university'))
+  assert.ok(res.fixedText.includes('should have'))
+  assert.ok(res.largeCharCount > 120000)
+  assert.ok(res.largeElapsedMs < 5000, `Large doc check took too long: ${res.largeElapsedMs}ms`)
+  assert.ok(res.progressEvents >= 10)
+  assert.equal(res.sysReady, true)
+  assert.ok(res.dictSize >= 10000)
+  assert.equal(res.askManageHasInsync, true)
+  assert.equal(typeof res.askProofScore, 'number')
+
+  // Verify pure Node.js DOCX extraction
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wispcheck-docx-'))
+  try {
+    const docxPath = path.join(tmpDir, 'sample.docx')
+    const xml = '<w:document><w:body><w:p><w:r><w:t>Hello WispCheck DOCX!</w:t></w:r></w:p></w:body></w:document>'
+    const nameBuf = Buffer.from('word/document.xml', 'utf-8')
+    const dataBuf = zlib.deflateRawSync(Buffer.from(xml, 'utf-8'))
+    const header = Buffer.alloc(30)
+    header.writeUInt32LE(0x04034b50, 0)
+    header.writeUInt16LE(8, 8)
+    header.writeUInt32LE(dataBuf.length, 18)
+    header.writeUInt32LE(Buffer.byteLength(xml), 22)
+    header.writeUInt16LE(nameBuf.length, 26)
+    header.writeUInt16LE(0, 28)
+    fs.writeFileSync(docxPath, Buffer.concat([header, nameBuf, dataBuf]))
+
+    const { extractDocumentText } = await import(wcUrl)
+    const extracted = extractDocumentText(docxPath)
+    assert.equal(extracted.text, 'Hello WispCheck DOCX!')
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+})
+
+test('WispCheckApp & InSync Add-on: registers WispMesh tools and injects/serves /_wispcheck/* in InSync', async () => {
+  const meshUrl = pathToFileURL(path.join(DIST_ELECTRON, 'wispMesh.js')).href
+  const wcAppUrl = pathToFileURL(path.join(DIST_ELECTRON, 'wispCheckApp.js')).href
+  const insyncUrl = pathToFileURL(path.join(DIST_ELECTRON, 'insyncApp.js')).href
+
+  const res = await runWithMockedElectron(`
+    const { Readable } = await import('node:stream');
+    const mesh = await import(${JSON.stringify(meshUrl)});
+    const wcApp = await import(${JSON.stringify(wcAppUrl)});
+    const insync = await import(${JSON.stringify(insyncUrl)});
+
+    wcApp.registerWispCheckInMesh();
+    const tools = mesh.listMeshTools({ appId: 'wisp-check' }).map((t) => t.name);
+    const proofExec = await mesh.callMeshTool('wispcheck.proofread', {
+      text: 'teh cat should of slept.',
+      autoFixSafe: true,
+    });
+    const askExec = await mesh.callMeshTool('wispcheck.ask', {
+      prompt: 'How is WispCheck managed?',
+    });
+
+    async function invokeInsync(method, urlPath, bodyObj) {
+      const rawBody = bodyObj !== undefined ? Buffer.from(JSON.stringify(bodyObj)) : Buffer.alloc(0);
+      const req = Readable.from(rawBody.length ? [rawBody] : []);
+      req.method = method;
+      req.url = urlPath;
+      req.headers = { 'content-type': 'application/json' };
+      return await new Promise((resolve) => {
+        let status = 200;
+        const headers = {};
+        const chunks = [];
+        const res = {
+          headersSent: false,
+          writeHead(code, hdrs = {}) { status = code; this.headersSent = true; Object.assign(headers, hdrs); },
+          write(c) { chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(String(c))); },
+          end(c) {
+            if (c) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(String(c)));
+            resolve({ status, headers, text: Buffer.concat(chunks).toString('utf-8') });
+          },
+        };
+        insync.handleInsyncHttpRequest(req, res);
+      });
+    }
+
+    const htmlRes = await invokeInsync('GET', '/dashboard/');
+    const addonJsRes = await invokeInsync('GET', '/_wispcheck/addon.js');
+    const addonCheckRes = await invokeInsync('POST', '/_wispcheck/api/check', {
+      text: 'This are an test.',
+      title: 'InSync Draft',
+    });
+    const ignoreRes = await invokeInsync('POST', '/_wispcheck/api/rule/ignore', {
+      ruleId: 'clarity-passive-voice',
+      ignored: false,
+    });
+
+    console.log(JSON.stringify({
+      tools,
+      proofOk: proofExec.ok,
+      fixedText: proofExec.result?.fixedText,
+      askOk: askExec.ok,
+      askHasWispCheck: askExec.result?.reply?.includes('WispCheck'),
+      htmlInjected: htmlRes.status === 200 && htmlRes.text.includes('/_wispcheck/addon.js'),
+      addonJsOk: addonJsRes.status === 200 && addonJsRes.text.includes('wispcheck-insync-addon-root') && addonJsRes.text.includes('wispcheck-editor-overlay') && addonJsRes.text.includes('wispcheck-inline-popover'),
+      addonCheckCount: JSON.parse(addonCheckRes.text).totalIssuesDetected,
+      ignoreOk: ignoreRes.status === 200,
+    }));
+  `)
+
+  assert.ok(res.tools.includes('wispcheck.status'))
+  assert.ok(res.tools.includes('wispcheck.proofread'))
+  assert.ok(res.tools.includes('wispcheck.proofread_file'))
+  assert.ok(res.tools.includes('wispcheck.proofread_insync_doc'))
+  assert.ok(res.tools.includes('wispcheck.ask'))
+  assert.ok(res.tools.includes('wispcheck.dictionary.add'))
+  assert.equal(res.proofOk, true)
+  assert.equal(res.fixedText, 'The cat should have slept.')
+  assert.equal(res.askOk, true)
+  assert.equal(res.askHasWispCheck, true)
+  assert.equal(res.htmlInjected, true)
+  assert.equal(res.addonJsOk, true)
+  assert.ok(res.addonCheckCount >= 2)
+  assert.equal(res.ignoreOk, true)
+
+  // Ensure insyncBackend passes HTTP SYNC_URL (never ws://) to Python API urllib
+  const backendSrc = fs.readFileSync(path.join(ROOT_DIR, 'electron', 'insyncBackend.ts'), 'utf-8')
+  assert.ok(backendSrc.includes('SYNC_URL: `http://127.0.0.1:${SYNC_PORT}`'), 'SYNC_URL must use http:// for Python API urllib')
 })

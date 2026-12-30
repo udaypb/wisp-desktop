@@ -100,6 +100,24 @@ select {
     color: var(--wisp-text);
   }
 
+  .wisp-window-opaque {
+    --wisp-window-tint: rgb(18, 20, 26);
+    --wisp-chrome-bg: rgb(22, 24, 31);
+    --wisp-surface: rgb(30, 33, 42);
+    --wisp-surface-elevated: rgb(26, 29, 36);
+    --wisp-input-bg: rgb(14, 16, 22);
+  }
+
+  @media (prefers-color-scheme: light) {
+    .wisp-window-opaque {
+      --wisp-window-tint: rgb(246, 248, 252);
+      --wisp-chrome-bg: rgb(255, 255, 255);
+      --wisp-surface: rgb(255, 255, 255);
+      --wisp-surface-elevated: rgb(255, 255, 255);
+      --wisp-input-bg: rgb(255, 255, 255);
+    }
+  }
+
   .wisp-glass-chrome {
     background-color: var(--wisp-chrome-bg);
     border-color: var(--wisp-border);
@@ -234,4 +252,88 @@ select {
 
 .no-scrollbar::-webkit-scrollbar {
   display: none;
+}
+
+@keyframes omni-center-enter {
+  0% {
+    opacity: 0;
+    transform: scale(0.92) translateY(10px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes omni-pulse-ring {
+  0%,
+  100% {
+    transform: scale(0.94);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scale(1.08);
+    opacity: 0.85;
+  }
+}
+
+@keyframes omni-float {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes omni-shimmer {
+  0% {
+    transform: translateX(-130%) skewX(-18deg);
+  }
+  60%,
+  100% {
+    transform: translateX(180%) skewX(-18deg);
+  }
+}
+
+.omni-center-enter {
+  animation: omni-center-enter 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.omni-pulse-ring {
+  animation: omni-pulse-ring 2.8s ease-in-out infinite;
+}
+
+.omni-float {
+  animation: omni-float 3.4s ease-in-out infinite;
+}
+
+.omni-shimmer {
+  animation: omni-shimmer 3.2s ease-in-out infinite;
+}
+
+.omni-intensity-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 8px;
+  border-radius: 9999px;
+  outline: none;
+}
+
+.omni-intensity-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background: var(--wisp-accent-solid);
+  border: 2px solid #ffffff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.32);
+  cursor: pointer;
+  transition: transform 120ms ease;
+}
+
+.omni-intensity-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.1);
 }

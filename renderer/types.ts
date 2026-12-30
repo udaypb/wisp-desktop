@@ -14,10 +14,12 @@ export type Settings = {
   visionModel: 'gpt-4o' | 'gpt-4o-mini'
   customVisionPrompt: string
   autoSendToBrowser: boolean
+  orchestratorModel?: string
+  orchestratorBaseUrl?: string
   customProviders?: CustomProvider[]
   splitProviders?: ServiceId[]
   userName?: string
-  installedApps?: Record<'wisp-desktop' | 'insync-docs', boolean>
+  installedApps?: Record<'wisp-desktop' | 'insync-docs' | 'graph-wisp', boolean>
 }
 
 export type ScreenshotPreview = {

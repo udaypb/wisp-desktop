@@ -4,6 +4,9 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { app, BrowserWindow, nativeImage, shell } from 'electron'
 import { getPersistedDemoSessionToken, savePersistedDemoSessionToken, startInsyncBackend } from './insyncBackend.js'
+import { store } from './store.js'
+import { isWispCheckInstalled } from './wispCheckApp.js'
+import { handleWispCheckAddonRequest } from './wispCheckAddon.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -152,6 +155,89 @@ function resolveFilePath(rootDir: string, urlPath: string): string | null {
   return fs.existsSync(rootIndex) ? rootIndex : null
 }
 
+export function handleInsyncHttpRequest(req: http.IncomingMessage, res: http.ServerResponse): void {
+  const rootDir = resolveInsyncDir()
+  const reqUrl = req.url || '/'
+
+  if (reqUrl.startsWith('/_wispcheck/')) {
+    if (!isWispCheckInstalled() || store.get('wispCheckInsyncAddon') === false) {
+      res.writeHead(404, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ error: 'wispcheck_addon_disabled' }))
+      return
+    }
+    void handleWispCheckAddonRequest(req, res).catch((err) => {
+      if (!res.headersSent) {
+        res.writeHead(500, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: err instanceof Error ? err.message : 'wispcheck_error' }))
+      }
+    })
+    return
+  }
+
+  if (reqUrl.startsWith('/api/')) {
+    const proxyReq = http.request(
+      {
+        hostname: '127.0.0.1',
+        port: 4000,
+        path: reqUrl,
+        method: req.method,
+        agent: apiProxyAgent,
+        headers: { ...req.headers, host: '127.0.0.1:4000' },
+      },
+      (proxyRes) => {
+        res.writeHead(proxyRes.statusCode || 502, proxyRes.headers)
+        proxyRes.pipe(res)
+      },
+    )
+    proxyReq.on('error', () => {
+      if (!res.headersSent) {
+        res.writeHead(502, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: 'local_api_unavailable' }))
+      }
+    })
+    req.pipe(proxyReq)
+    return
+  }
+
+  const filePath = resolveFilePath(rootDir, reqUrl)
+  if (!filePath) {
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' })
+    res.end('Not found')
+    return
+  }
+  const ext = path.extname(filePath).toLowerCase()
+  const contentType = MIME_TYPES[ext] || 'application/octet-stream'
+  const addonEnabled = isWispCheckInstalled() && store.get('wispCheckInsyncAddon') !== false
+
+  if (ext === '.html' && (cachedDemoToken || addonEnabled)) {
+    const html = fs.readFileSync(filePath, 'utf-8')
+    const seedScript = cachedDemoToken
+      ? `<script>(function(){try{if(localStorage.getItem('insync_demo_session_token')!==${JSON.stringify(cachedDemoToken)}||localStorage.getItem('insync_auth_mode')!=='demo'){localStorage.setItem('insync_auth_mode','demo');localStorage.setItem('insync_demo_session_token',${JSON.stringify(cachedDemoToken)});}}catch(e){}})();</script>`
+      : ''
+    const addonScript = addonEnabled ? '<script src="/_wispcheck/addon.js" defer></script>' : ''
+    const headTags = `${seedScript}${addonScript}`
+    const injected = html.includes('<head>')
+      ? html.replace('<head>', `<head>${headTags}`)
+      : `${headTags}${html}`
+    res.writeHead(200, { 'Content-Type': contentType, 'Cache-Control': 'no-cache' })
+    res.end(injected)
+    return
+  }
+
+  let cached = staticCache.get(filePath)
+  if (!cached) {
+    const body = fs.readFileSync(filePath)
+    const immutable = reqUrl.startsWith('/_next/static/')
+    cached = { body, contentType, immutable }
+    staticCache.set(filePath, cached)
+  }
+  res.writeHead(200, {
+    'Content-Type': cached.contentType,
+    'Cache-Control': cached.immutable ? 'public, max-age=31536000, immutable' : 'public, max-age=3600',
+  })
+  res.end(cached.body)
+}
+
 async function ensureStaticServer(): Promise<number> {
   if (server && serverPort !== null) return serverPort
 
@@ -160,68 +246,25 @@ async function ensureStaticServer(): Promise<number> {
     throw new Error(`Bundled InSync directory not found at ${rootDir}`)
   }
 
-  server = http.createServer((req, res) => {
-    const reqUrl = req.url || '/'
-    if (reqUrl.startsWith('/api/')) {
-      const proxyReq = http.request(
-        {
-          hostname: '127.0.0.1',
-          port: 4000,
-          path: reqUrl,
-          method: req.method,
-          agent: apiProxyAgent,
-          headers: { ...req.headers, host: '127.0.0.1:4000' },
-        },
-        (proxyRes) => {
-          res.writeHead(proxyRes.statusCode || 502, proxyRes.headers)
-          proxyRes.pipe(res)
-        },
-      )
-      proxyReq.on('error', () => {
-        if (!res.headersSent) {
-          res.writeHead(502, { 'Content-Type': 'application/json' })
-          res.end(JSON.stringify({ error: 'local_api_unavailable' }))
-        }
-      })
-      req.pipe(proxyReq)
-      return
-    }
+  server = http.createServer(handleInsyncHttpRequest)
 
-    const filePath = resolveFilePath(rootDir, reqUrl)
-    if (!filePath) {
-      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' })
-      res.end('Not found')
-      return
-    }
-    const ext = path.extname(filePath).toLowerCase()
-    const contentType = MIME_TYPES[ext] || 'application/octet-stream'
-    if (ext === '.html' && cachedDemoToken) {
-      const html = fs.readFileSync(filePath, 'utf-8')
-      const seedScript = `<script>(function(){try{if(localStorage.getItem('insync_demo_session_token')!==${JSON.stringify(cachedDemoToken)}||localStorage.getItem('insync_auth_mode')!=='demo'){localStorage.setItem('insync_auth_mode','demo');localStorage.setItem('insync_demo_session_token',${JSON.stringify(cachedDemoToken)});}}catch(e){}})();</script>`
-      const injected = html.includes('<head>')
-        ? html.replace('<head>', `<head>${seedScript}`)
-        : `${seedScript}${html}`
-      res.writeHead(200, { 'Content-Type': contentType, 'Cache-Control': 'no-cache' })
-      res.end(injected)
-      return
-    }
-    let cached = staticCache.get(filePath)
-    if (!cached) {
-      const body = fs.readFileSync(filePath)
-      const immutable = reqUrl.startsWith('/_next/static/')
-      cached = { body, contentType, immutable }
-      staticCache.set(filePath, cached)
-    }
-    res.writeHead(200, {
-      'Content-Type': cached.contentType,
-      'Cache-Control': cached.immutable ? 'public, max-age=31536000, immutable' : 'public, max-age=3600',
-    })
-    res.end(cached.body)
-  })
-
+  const preferredPort = Number(process.env.INSYNC_WEB_PORT || 43120)
   await new Promise<void>((resolve, reject) => {
-    server!.once('error', reject)
-    server!.listen(0, '127.0.0.1', () => {
+    const onError = (err: NodeJS.ErrnoException) => {
+      if (err.code === 'EADDRINUSE' && preferredPort !== 0) {
+        server!.once('error', reject)
+        server!.listen(0, '127.0.0.1', () => {
+          const addr = server!.address()
+          if (addr && typeof addr !== 'string') serverPort = addr.port
+          resolve()
+        })
+        return
+      }
+      reject(err)
+    }
+    server!.once('error', onError)
+    server!.listen(preferredPort, '127.0.0.1', () => {
+      server!.removeListener('error', onError)
       const addr = server!.address()
       if (addr && typeof addr !== 'string') {
         serverPort = addr.port
@@ -232,6 +275,12 @@ async function ensureStaticServer(): Promise<number> {
 
   if (serverPort === null) throw new Error('Failed to bind local InSync server port')
   return serverPort
+}
+
+export async function ensureInsyncWebServer(): Promise<number> {
+  const port = await ensureStaticServer()
+  await ensureDemoSessionToken().catch(() => null)
+  return port
 }
 
 export function isInsyncRunning(): boolean {

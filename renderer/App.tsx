@@ -3,6 +3,7 @@ import { AudioControls } from './components/AudioControls'
 import { BrowserPane } from './components/BrowserPane'
 import { BrowserHost } from './components/BrowserHost'
 import { CodexPanel } from './components/CodexPanel'
+import { IntensityOverlay } from './components/IntensityOverlay'
 import { Settings } from './components/Settings'
 import {
   Camera,
@@ -11,6 +12,7 @@ import {
   ChevronDown,
   Columns2,
   Copy,
+  Layers,
   LayoutGrid,
   MousePointerClick,
   SlidersHorizontal,
@@ -33,8 +35,8 @@ const DEFAULT_PROVIDERS: Array<{ id: ServiceId; label: string }> = [
 export default function App() {
   if (!window.wisp) {
     return (
-      <div className="wisp-window grid h-full place-items-center rounded-xl border border-wisp-border p-4 text-center text-sm text-wisp-text">
-        Wisp preload API is unavailable. Restart Electron with npm run dev.
+      <div className="wisp-window wisp-window-opaque grid h-full place-items-center rounded-xl border border-wisp-border p-4 text-center text-sm text-wisp-text">
+        Wisp OmniGlass preload API is unavailable. Restart Electron with npm run dev.
       </div>
     )
   }
@@ -52,6 +54,8 @@ export default function App() {
   const remoteMenuRef = useRef<HTMLDivElement | null>(null)
 
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [intensityOpen, setIntensityOpen] = useState(true)
+  const [liveOpacity, setLiveOpacity] = useState<number | null>(null)
   const [shotPending, setShotPending] = useState(false)
   const [shotCurrentPending, setShotCurrentPending] = useState(false)
   const [splitActive, setSplitActive] = useState(false)
@@ -69,9 +73,19 @@ export default function App() {
   const [capturePulse, setCapturePulse] = useState(false)
 
   useEffect(() => {
+    document.title = 'Wisp OmniGlass'
+  }, [])
+
+  useEffect(() => {
+    if (typeof settings?.opacity === 'number') {
+      setLiveOpacity(settings.opacity)
+    }
+  }, [settings?.opacity])
+
+  useEffect(() => {
     if (settings?.defaultService && !hasInitializedPaneRef.current) {
       hasInitializedPaneRef.current = true
-      setActivePane(settings.defaultService)
+      setActivePane(settings.defaultService === 'codex' ? 'chatgpt' : settings.defaultService)
     }
   }, [settings?.defaultService])
 
@@ -81,7 +95,12 @@ export default function App() {
   }, [activePane])
 
   const overlayCoversBrowser =
-    activePane === 'codex' || settingsOpen || addProviderOpen || splitMenuOpen || remoteMenuOpen
+    activePane === 'codex' ||
+    intensityOpen ||
+    settingsOpen ||
+    addProviderOpen ||
+    splitMenuOpen ||
+    remoteMenuOpen
 
   useEffect(() => {
     if (!settings) return
@@ -103,11 +122,14 @@ export default function App() {
       } else if (remoteMenuOpen) {
         e.preventDefault()
         setRemoteMenuOpen(false)
+      } else if (intensityOpen) {
+        e.preventDefault()
+        setIntensityOpen(false)
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [settingsOpen, addProviderOpen, splitMenuOpen, remoteMenuOpen])
+  }, [settingsOpen, addProviderOpen, splitMenuOpen, remoteMenuOpen, intensityOpen])
 
   useEffect(() => {
     if (!splitMenuOpen && !remoteMenuOpen) return
@@ -186,10 +208,19 @@ export default function App() {
 
   if (!settings) {
     return (
-      <div className="wisp-window grid h-full w-full place-items-center rounded-xl border border-wisp-border text-xs text-wisp-text-muted">
-        Loading Wisp…
+      <div className="wisp-window wisp-window-opaque grid h-full w-full place-items-center rounded-xl border border-wisp-border text-xs text-wisp-text-muted">
+        Loading Wisp OmniGlass…
       </div>
     )
+  }
+
+  const effectiveOpacity = liveOpacity ?? settings.opacity
+  const isOpaque = effectiveOpacity >= 0.99
+
+  function handleIntensityChange(nextOpacity: number) {
+    const clamped = Math.min(1, Math.max(0.1, nextOpacity))
+    setLiveOpacity(clamped)
+    void patchSettings({ opacity: clamped })
   }
 
   const allProviders = [
@@ -203,6 +234,7 @@ export default function App() {
 
   async function changeService(service: ServiceId) {
     hasInitializedPaneRef.current = true
+    setIntensityOpen(false)
     setActivePane(service)
     await window.wisp.setCodexActive(false)
     await updateSettings({ defaultService: service })
@@ -320,13 +352,15 @@ export default function App() {
   }
 
   return (
-    <div className="wisp-window relative flex h-full min-h-0 w-full flex-col overflow-hidden rounded-xl border border-wisp-border">
+    <div
+      className={`wisp-window ${isOpaque ? 'wisp-window-opaque' : ''} relative flex h-full min-h-0 w-full flex-col overflow-hidden rounded-xl border border-wisp-border`}
+    >
       {/* Native Frosted Header (38px) */}
       <header className="wisp-glass-chrome drag-region flex h-[38px] shrink-0 cursor-move items-center gap-1 border-b border-wisp-border px-1.5 min-[460px]:px-2">
         <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden min-[460px]:gap-1">
           <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-wisp-accent" aria-hidden="true" />
-          <span className="shrink-0 font-mono text-[9.5px] font-bold tracking-[0.06em] text-wisp-text min-[460px]:text-[10px] min-[460px]:tracking-[0.1em]">
-            WISP
+          <span className="shrink-0 font-mono text-[8.5px] font-bold tracking-[0.02em] text-wisp-text min-[460px]:text-[10px] min-[460px]:tracking-[0.08em]">
+            WISP OMNIGLASS
           </span>
           {splitActive ? (
             <span
@@ -365,7 +399,7 @@ export default function App() {
               aria-label={splitActive ? 'Disable split panes' : 'Enable split panes'}
               aria-pressed={splitActive}
               onClick={() => void toggleSplit()}
-              className={`wisp-transition wisp-pressable grid h-7 w-7 place-items-center rounded-l-md border ${
+              className={`wisp-transition wisp-pressable grid h-[26px] w-6 place-items-center rounded-l-md border min-[460px]:h-7 min-[460px]:w-7 ${
                 splitActive
                   ? 'border-wisp-accent/40 bg-wisp-accent-soft text-wisp-accent'
                   : 'border-wisp-border bg-wisp-surface text-wisp-text-secondary hover:bg-wisp-hover hover:text-wisp-text'
@@ -380,9 +414,10 @@ export default function App() {
               aria-expanded={splitMenuOpen}
               onClick={() => {
                 setRemoteMenuOpen(false)
+                setIntensityOpen(false)
                 setSplitMenuOpen((prev) => !prev)
               }}
-              className={`wisp-transition wisp-pressable grid h-7 w-4 place-items-center rounded-r-md border border-l-0 ${
+              className={`wisp-transition wisp-pressable grid h-[26px] w-4 place-items-center rounded-r-md border border-l-0 min-[460px]:h-7 ${
                 splitMenuOpen
                   ? 'border-wisp-border-strong bg-wisp-active text-wisp-text'
                   : 'border-wisp-border bg-wisp-surface text-wisp-text-muted hover:bg-wisp-hover hover:text-wisp-text'
@@ -440,9 +475,10 @@ export default function App() {
               aria-expanded={remoteMenuOpen}
               onClick={() => {
                 setSplitMenuOpen(false)
+                setIntensityOpen(false)
                 setRemoteMenuOpen((prev) => !prev)
               }}
-              className={`wisp-transition wisp-pressable grid h-7 w-7 place-items-center rounded-md border ${
+              className={`wisp-transition wisp-pressable grid h-[26px] w-6 place-items-center rounded-md border min-[460px]:h-7 min-[460px]:w-7 ${
                 remoteMenuOpen
                   ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-800 dark:text-emerald-300'
                   : 'border-wisp-border bg-wisp-surface text-wisp-text-secondary hover:bg-wisp-hover hover:text-wisp-text'
@@ -499,11 +535,30 @@ export default function App() {
 
           <button
             type="button"
+            title="Surface intensity (translucent ↔ opaque)"
+            aria-label="Surface intensity"
+            aria-expanded={intensityOpen}
+            onClick={() => {
+              setSplitMenuOpen(false)
+              setRemoteMenuOpen(false)
+              setIntensityOpen((prev) => !prev)
+            }}
+            className={`wisp-transition wisp-pressable grid h-[26px] w-6 place-items-center rounded-md border min-[460px]:h-7 min-[460px]:w-7 ${
+              intensityOpen || !isOpaque
+                ? 'border-wisp-accent/40 bg-wisp-accent-soft text-wisp-accent'
+                : 'border-wisp-border bg-wisp-surface text-wisp-text-secondary hover:bg-wisp-hover hover:text-wisp-text'
+            }`}
+          >
+            <Layers size={13} />
+          </button>
+
+          <button
+            type="button"
             title="Screenshot → current tab (⌥⌘J)"
             aria-label="Screenshot to current tab"
             onClick={() => void takeScreenshotCurrent()}
             disabled={shotCurrentPending || shotPending}
-            className="wisp-transition wisp-pressable grid h-7 w-7 place-items-center rounded-md border border-wisp-border bg-wisp-surface text-wisp-text-secondary hover:bg-wisp-hover hover:text-wisp-text disabled:cursor-not-allowed disabled:opacity-40"
+            className="wisp-transition wisp-pressable grid h-[26px] w-6 place-items-center rounded-md border border-wisp-border bg-wisp-surface text-wisp-text-secondary hover:bg-wisp-hover hover:text-wisp-text disabled:cursor-not-allowed disabled:opacity-40 min-[460px]:h-7 min-[460px]:w-7"
           >
             <CameraOff size={13} className={shotCurrentPending ? 'animate-pulse text-wisp-accent' : ''} />
           </button>
@@ -514,7 +569,7 @@ export default function App() {
             aria-label="Screenshot to all tabs"
             onClick={() => void takeScreenshot()}
             disabled={shotPending}
-            className="wisp-transition wisp-pressable grid h-7 w-7 place-items-center rounded-md border border-wisp-border bg-wisp-surface text-wisp-text-secondary hover:bg-wisp-hover hover:text-wisp-text disabled:cursor-not-allowed disabled:opacity-40"
+            className="wisp-transition wisp-pressable grid h-[26px] w-6 place-items-center rounded-md border border-wisp-border bg-wisp-surface text-wisp-text-secondary hover:bg-wisp-hover hover:text-wisp-text disabled:cursor-not-allowed disabled:opacity-40 min-[460px]:h-7 min-[460px]:w-7"
           >
             <Camera size={13} className={shotPending ? 'animate-pulse text-wisp-accent' : ''} />
           </button>
@@ -524,7 +579,7 @@ export default function App() {
             title="Wisp Suite Launcher"
             aria-label="Open Wisp Suite Launcher"
             onClick={() => void window.wisp.focusLauncher()}
-            className="wisp-transition wisp-pressable grid h-7 w-7 place-items-center rounded-md border border-wisp-border bg-wisp-surface text-wisp-text-secondary hover:bg-wisp-hover hover:text-wisp-text"
+            className="wisp-transition wisp-pressable grid h-[26px] w-6 place-items-center rounded-md border border-wisp-border bg-wisp-surface text-wisp-text-secondary hover:bg-wisp-hover hover:text-wisp-text min-[460px]:h-7 min-[460px]:w-7"
           >
             <LayoutGrid size={13} />
           </button>
@@ -534,8 +589,11 @@ export default function App() {
             title="Settings (⌥⌘,)"
             aria-label="Open settings"
             aria-expanded={settingsOpen}
-            onClick={() => setSettingsOpen(true)}
-            className={`wisp-transition wisp-pressable grid h-7 w-7 place-items-center rounded-md border ${
+            onClick={() => {
+              setIntensityOpen(false)
+              setSettingsOpen(true)
+            }}
+            className={`wisp-transition wisp-pressable grid h-[26px] w-6 place-items-center rounded-md border min-[460px]:h-7 min-[460px]:w-7 ${
               settingsOpen
                 ? 'border-wisp-accent/40 bg-wisp-accent-soft text-wisp-accent'
                 : 'border-wisp-border bg-wisp-surface text-wisp-text-secondary hover:bg-wisp-hover hover:text-wisp-text'
@@ -551,10 +609,11 @@ export default function App() {
         active={activePane === 'codex' ? settings.defaultService : activePane}
         onChange={changeService}
         customProviders={settings.customProviders}
-        onAddProvider={() => setAddProviderOpen(true)}
+        onAddProvider={() => {
+          setIntensityOpen(false)
+          setAddProviderOpen(true)
+        }}
         onRemoveProvider={(id) => void handleRemoveProvider(id)}
-        codexActive={activePane === 'codex'}
-        onOpenCodex={openCodex}
       />
 
       {/* Main Content Area */}
@@ -565,6 +624,13 @@ export default function App() {
         <div className={`${activePane === 'codex' ? 'flex' : 'hidden'} absolute inset-0`}>
           <CodexPanel visible={activePane === 'codex'} />
         </div>
+        {intensityOpen ? (
+          <IntensityOverlay
+            opacity={effectiveOpacity}
+            onChange={handleIntensityChange}
+            onClose={() => setIntensityOpen(false)}
+          />
+        ) : null}
       </div>
 
       {/* Bottom Audio / Transcript Dock (44px) */}

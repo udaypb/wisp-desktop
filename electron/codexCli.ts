@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { BrowserWindow } from 'electron'
 import * as pty from '@homebridge/node-pty-prebuilt-multiarch'
+import { getWispMeshEnv } from './wispMesh.js'
 
 type CodexStartOptions = {
   cwd: string
@@ -28,6 +29,7 @@ export function startCodexTerminal(win: BrowserWindow, options: CodexStartOption
     cwd,
     env: {
       ...process.env,
+      ...getWispMeshEnv(),
       PATH: buildPath(),
       TERM: 'xterm-256color',
       COLORTERM: 'truecolor',

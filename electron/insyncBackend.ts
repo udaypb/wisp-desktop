@@ -6,6 +6,13 @@ import net from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { store } from './store.js'
+import {
+  buildDiscoverySummary,
+  syncGeneralAgents,
+  writeDiscoveryManifests,
+  type InsyncDiscoverySummary,
+} from './insyncDiscovery.js'
+import { getWispMeshEnv, registerHostedApp, syncHostedAppMcp, updateHostedAppStatus } from './wispMesh.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -32,7 +39,15 @@ export type InsyncBackendStatus = {
   secretsFile: string
   userName: string
   needsProfileSetup: boolean
+  discovery: InsyncDiscoverySummary
   logs: string[]
+}
+
+let ensureWebServerPortFn: (() => Promise<number>) | null = null
+let activeWebPort: number | undefined
+
+export function setEnsureWebServerPortFn(fn: () => Promise<number>) {
+  ensureWebServerPortFn = fn
 }
 
 const API_PORT = 4000
@@ -114,6 +129,36 @@ export function savePersistedDemoSessionToken(token: string) {
   const secrets = loadOrCreateSecrets(dataDir)
   secrets.demoSessionToken = token
   fs.writeFileSync(file, JSON.stringify(secrets, null, 2), { mode: 0o600 })
+  registerInsyncInMesh(secrets)
+}
+
+function registerInsyncInMesh(secrets: LocalSecrets, status?: 'running' | 'stopped' | 'error') {
+  const apiRunning = Boolean(apiProc && apiProc.exitCode === null && !apiProc.killed)
+  const mcpRunning = Boolean(mcpProc && mcpProc.exitCode === null && !mcpProc.killed)
+  const resolvedStatus = status ?? (mcpRunning || apiRunning ? 'running' : 'stopped')
+
+  registerHostedApp({
+    id: 'insync-docs',
+    name: 'InSync Docs',
+    version: '1.0.0',
+    description: 'Local collaborative CRDT document workspace, comments, proposals, and knowledge graphs.',
+    status: resolvedStatus,
+    capabilities: ['documents', 'comments', 'proposals', 'knowledge-graph', 'crdt-sync'],
+    directApi: {
+      baseUrl: `http://127.0.0.1:${API_PORT}`,
+      healthPath: '/health',
+      headers: {
+        ...(secrets.demoSessionToken ? { Authorization: `Bearer ${secrets.demoSessionToken}` } : {}),
+        'X-Internal-Service-Token': secrets.internalServiceToken,
+      },
+    },
+    mcp: {
+      url: `http://127.0.0.1:${MCP_PORT}/mcp`,
+      sseUrl: `http://127.0.0.1:${MCP_PORT}/mcp/sse`,
+      headers: { Authorization: `Bearer ${secrets.demoMcpToken}` },
+      transport: 'streamable-http',
+    },
+  })
 }
 
 function findPythonBinary(): string | null {
@@ -191,7 +236,7 @@ export function getInsyncBackendStatus(): InsyncBackendStatus {
     sync: { running: syncRunning, pid: syncProc?.pid, port: SYNC_PORT, error: syncError },
     mcp: { running: mcpRunning, pid: mcpProc?.pid, port: MCP_PORT, error: mcpError },
     mcpUrl: `http://127.0.0.1:${MCP_PORT}/mcp`,
-    sseUrl: `http://127.0.0.1:${MCP_PORT}/sse`,
+    sseUrl: `http://127.0.0.1:${MCP_PORT}/mcp/sse`,
     apiUrl: `http://127.0.0.1:${API_PORT}`,
     syncUrl: `ws://127.0.0.1:${SYNC_PORT}/ws`,
     token: secrets.demoMcpToken,
@@ -201,11 +246,25 @@ export function getInsyncBackendStatus(): InsyncBackendStatus {
     secretsFile,
     userName,
     needsProfileSetup: !userName && !metadataExists,
+    discovery: buildDiscoverySummary({
+      mcpUrl: `http://127.0.0.1:${MCP_PORT}/mcp`,
+      sseUrl: `http://127.0.0.1:${MCP_PORT}/mcp/sse`,
+      webUrl: activeWebPort ? `http://127.0.0.1:${activeWebPort}` : undefined,
+    }),
     logs: [...logs],
   }
 }
 
 export async function startInsyncBackend(webPort?: number): Promise<InsyncBackendStatus> {
+  if (webPort) activeWebPort = webPort
+  if (!activeWebPort && ensureWebServerPortFn) {
+    try {
+      activeWebPort = await ensureWebServerPortFn()
+    } catch {
+      // ignore if static web dir is unavailable
+    }
+  }
+  const resolvedWebPort = webPort ?? activeWebPort
   const dataDir = getDataDir()
   const secrets = loadOrCreateSecrets(dataDir)
   const snapshotDir = path.join(dataDir, 'sync-snapshots')
@@ -213,14 +272,16 @@ export async function startInsyncBackend(webPort?: number): Promise<InsyncBacken
   fs.mkdirSync(snapshotDir, { recursive: true })
   fs.mkdirSync(knowledgeGraphDir, { recursive: true })
 
+  const webUrl = resolvedWebPort ? `http://127.0.0.1:${resolvedWebPort}` : `http://127.0.0.1:${API_PORT}`
   const allowedOrigins = [
     'http://localhost:3000',
     'http://127.0.0.1:3000',
-    ...(webPort ? [`http://127.0.0.1:${webPort}`, `http://localhost:${webPort}`] : []),
+    ...(resolvedWebPort ? [`http://127.0.0.1:${resolvedWebPort}`, `http://localhost:${resolvedWebPort}`] : []),
   ].join(',')
 
   const sharedEnv: NodeJS.ProcessEnv = {
     ...process.env,
+    ...getWispMeshEnv(),
     NODE_ENV: 'production',
     AUTH_PROVIDER: 'dev',
     INSYNC_ENABLE_DEV_AUTH: 'true',
@@ -233,11 +294,15 @@ export async function startInsyncBackend(webPort?: number): Promise<InsyncBacken
     INSYNC_API_URL: `http://127.0.0.1:${API_PORT}`,
     API_URL: `http://127.0.0.1:${API_PORT}`,
     API_BASE_URL: `http://127.0.0.1:${API_PORT}`,
+    BASE_URL: `http://127.0.0.1:${API_PORT}`,
+    WEB_URL: webUrl,
+    APP_URL: webUrl,
     INSYNC_SYNC_URL: `ws://127.0.0.1:${SYNC_PORT}`,
-    SYNC_URL: `ws://127.0.0.1:${SYNC_PORT}`,
+    SYNC_URL: `http://127.0.0.1:${SYNC_PORT}`,
     INSYNC_MCP_URL: `http://127.0.0.1:${MCP_PORT}`,
+    MCP_URL: `http://127.0.0.1:${MCP_PORT}/mcp`,
     MCP_PUBLIC_URL: `http://127.0.0.1:${MCP_PORT}/mcp`,
-    OAUTH_METADATA_URL: `http://127.0.0.1:${API_PORT}/.well-known/oauth-protected-resource`,
+    OAUTH_METADATA_URL: `http://127.0.0.1:${MCP_PORT}/.well-known/oauth-protected-resource`,
     INTERNAL_SERVICE_TOKEN: secrets.internalServiceToken,
     SYNC_SYSTEM_TOKEN: secrets.internalServiceToken,
     MCP_PAIRING_SERVICE_TOKEN: secrets.mcpPairingToken,
@@ -344,9 +409,41 @@ export async function startInsyncBackend(webPort?: number): Promise<InsyncBacken
     }
   }
 
+  syncGeneralAgents({
+    running: Boolean(apiProc && syncProc && mcpProc),
+    mcpUrl: `http://127.0.0.1:${MCP_PORT}/mcp`,
+    sseUrl: `http://127.0.0.1:${MCP_PORT}/mcp/sse`,
+    apiUrl: `http://127.0.0.1:${API_PORT}`,
+    webUrl: resolvedWebPort ? `http://127.0.0.1:${resolvedWebPort}` : undefined,
+    token: secrets.demoMcpToken,
+    dataDir,
+  })
+
   const status = getInsyncBackendStatus()
+  registerInsyncInMesh(secrets, status.mcp.running || status.api.running ? 'running' : 'error')
+  if (status.mcp.running) {
+    await syncHostedAppMcp('insync-docs')
+  }
   emitStatus()
   return status
+}
+
+export function syncInsyncAgentDiscovery(): InsyncBackendStatus {
+  const dataDir = getDataDir()
+  const secrets = loadOrCreateSecrets(dataDir)
+  const current = getInsyncBackendStatus()
+  syncGeneralAgents({
+    running: current.running,
+    mcpUrl: current.mcpUrl,
+    sseUrl: current.sseUrl,
+    apiUrl: current.apiUrl,
+    webUrl: activeWebPort ? `http://127.0.0.1:${activeWebPort}` : undefined,
+    token: secrets.demoMcpToken,
+    dataDir,
+  })
+  const updated = getInsyncBackendStatus()
+  emitStatus()
+  return updated
 }
 
 export function stopInsyncBackend(): InsyncBackendStatus {
@@ -362,6 +459,18 @@ export function stopInsyncBackend(): InsyncBackendStatus {
   mcpProc = null
   syncProc = null
   apiProc = null
+  const dataDir = getDataDir()
+  const secrets = loadOrCreateSecrets(dataDir)
+  writeDiscoveryManifests({
+    running: false,
+    mcpUrl: `http://127.0.0.1:${MCP_PORT}/mcp`,
+    sseUrl: `http://127.0.0.1:${MCP_PORT}/mcp/sse`,
+    apiUrl: `http://127.0.0.1:${API_PORT}`,
+    webUrl: activeWebPort ? `http://127.0.0.1:${activeWebPort}` : undefined,
+    token: secrets.demoMcpToken,
+    dataDir,
+  })
+  updateHostedAppStatus('insync-docs', 'stopped')
   const status = getInsyncBackendStatus()
   emitStatus()
   return status

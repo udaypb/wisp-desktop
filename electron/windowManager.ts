@@ -29,6 +29,15 @@ export function createLauncherWindow(): BrowserWindow {
   return win
 }
 
+export function applyWindowOpacity(win: BrowserWindow, rawOpacity: number): number {
+  const opacity = Math.min(1, Math.max(0.1, Number.isFinite(rawOpacity) ? rawOpacity : 1))
+  win.setOpacity(opacity)
+  if (typeof win.setVibrancy === 'function') {
+    win.setVibrancy(opacity >= 0.99 ? null : 'under-window')
+  }
+  return opacity
+}
+
 export function createFloatingWindow(): BrowserWindow {
   const { width } = screen.getPrimaryDisplay().workAreaSize
 
@@ -37,6 +46,7 @@ export function createFloatingWindow(): BrowserWindow {
     height: 680,
     x: Math.max(20, width - 460),
     y: 80,
+    title: 'Wisp OmniGlass',
     frame: false,
     transparent: true,
     hasShadow: false,
@@ -60,7 +70,7 @@ export function createFloatingWindow(): BrowserWindow {
   win.setContentProtection(true)
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
   win.setAlwaysOnTop(true, 'screen-saver')
-  win.setOpacity(store.get('opacity'))
+  applyWindowOpacity(win, store.get('opacity'))
 
   return win
 }
