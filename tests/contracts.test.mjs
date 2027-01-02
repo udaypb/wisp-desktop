@@ -1187,7 +1187,11 @@ test('WispCheckApp & InSync Add-on: registers WispMesh tools and injects/serves 
       const req = Readable.from(rawBody.length ? [rawBody] : []);
       req.method = method;
       req.url = urlPath;
-      req.headers = { 'content-type': 'application/json' };
+      req.headers = {
+        host: '127.0.0.1:43120',
+        origin: 'http://127.0.0.1:43120',
+        'content-type': 'application/json',
+      };
       return await new Promise((resolve) => {
         let status = 200;
         const headers = {};
@@ -1247,4 +1251,293 @@ test('WispCheckApp & InSync Add-on: registers WispMesh tools and injects/serves 
   // Ensure insyncBackend passes HTTP SYNC_URL (never ws://) to Python API urllib
   const backendSrc = fs.readFileSync(path.join(ROOT_DIR, 'electron', 'insyncBackend.ts'), 'utf-8')
   assert.ok(backendSrc.includes('SYNC_URL: `http://127.0.0.1:${SYNC_PORT}`'), 'SYNC_URL must use http:// for Python API urllib')
+})
+
+test('GraphWisp InSync Add-on: injects /_graphwisp/addon.js, serves valid JS, and handles /_graphwisp/api/*', async () => {
+  const insyncUrl = pathToFileURL(path.join(DIST_ELECTRON, 'insyncApp.js')).href
+  const vm = await import('node:vm')
+
+  const res = await runWithMockedElectron(`
+    const { Readable } = await import('node:stream');
+    const insync = await import(${JSON.stringify(insyncUrl)});
+
+    async function invokeInsync(method, urlPath, bodyObj) {
+      const rawBody = bodyObj !== undefined ? Buffer.from(JSON.stringify(bodyObj)) : Buffer.alloc(0);
+      const req = Readable.from(rawBody.length ? [rawBody] : []);
+      req.method = method;
+      req.url = urlPath;
+      req.headers = {
+        host: '127.0.0.1:43120',
+        origin: 'http://127.0.0.1:43120',
+        'content-type': 'application/json',
+      };
+      return await new Promise((resolve) => {
+        let status = 200;
+        const headers = {};
+        const chunks = [];
+        const res = {
+          headersSent: false,
+          writeHead(code, hdrs = {}) { status = code; this.headersSent = true; Object.assign(headers, hdrs); },
+          write(c) { chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(String(c))); },
+          end(c) {
+            if (c) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(String(c)));
+            resolve({ status, headers, text: Buffer.concat(chunks).toString('utf-8') });
+          },
+        };
+        insync.handleInsyncHttpRequest(req, res);
+      });
+    }
+
+    const kgHtml = await invokeInsync('GET', '/dashboard/knowledge-graph/');
+    const addonJs = await invokeInsync('GET', '/_graphwisp/addon.js');
+    const graphsRes = await invokeInsync('GET', '/_graphwisp/api/graphs');
+
+    console.log(JSON.stringify({
+      kgHtmlStatus: kgHtml.status,
+      hasScriptTag: kgHtml.text.includes('/_graphwisp/addon.js'),
+      addonStatus: addonJs.status,
+      addonText: addonJs.text,
+      graphsStatus: graphsRes.status,
+      graphsParsed: JSON.parse(graphsRes.text),
+    }));
+  `)
+
+  assert.equal(res.kgHtmlStatus, 200)
+  assert.equal(res.hasScriptTag, true)
+  assert.equal(res.addonStatus, 200)
+  assert.ok(res.addonText.includes('gw-insync-studio'))
+  assert.ok(res.addonText.includes('Dynamic Categories'))
+  assert.ok(res.addonText.includes('Bloom · 4K LLM'))
+  // Validate generated client JS parses with zero syntax errors
+  new vm.Script(res.addonText)
+  assert.equal(res.graphsStatus, 200)
+  assert.ok(Array.isArray(res.graphsParsed.graphs))
+})
+
+test('GraphWisp Dynamic Categories, Sharded Bloom Pruning & 4K Local LLM Harness (Zero Vector Store)', async () => {
+  const gwUrl = pathToFileURL(path.join(DIST_ELECTRON, 'graphWispEngine.js')).href
+  const bloomUrl = pathToFileURL(path.join(DIST_ELECTRON, 'graphWispBloom.js')).href
+  const wikiUrl = pathToFileURL(path.join(DIST_ELECTRON, 'graphWispWiki.js')).href
+  const harnessUrl = pathToFileURL(path.join(DIST_ELECTRON, 'graphWispHarness.js')).href
+  const os = await import('node:os')
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'graphwisp-bloom-4k-'))
+
+  try {
+    const engine = await import(gwUrl)
+    const bloom = await import(bloomUrl)
+    const wiki = await import(wikiUrl)
+    const harness = await import(harnessUrl)
+
+    // 1. Domain-agnostic on-the-fly category induction (biotech, product management, distributed systems)
+    const graph = engine.buildKnowledgeGraph({
+      name: 'Multi-Domain Knowledge Base',
+      rootPathLabel: tmpRoot,
+      sourceType: 'workspace',
+      documents: [
+        {
+          documentId: 'bio-1',
+          path: 'crispr-protocol.md',
+          title: 'CRISPR-Cas9 Ribonucleoprotein Assay',
+          content: [
+            '# CRISPR-Cas9 Assay',
+            '',
+            'Prepare Cas9 ribonucleoprotein complex with sgRNA guide targeting exon 3.',
+            'Transfection efficiency measured by flow cytometry GFP fluorescence and Sanger sequencing.',
+            'Indel efficiency reached 78 percent across HEK293T replicates.',
+            ...Array.from({ length: 18 }, (_, i) => `Replicate protocol step ${i + 1}: maintain nuclease-free buffer stability and incubate cells at 37C for reproducible transfection kinetics.`),
+            '',
+            '## Quantification & QC',
+            '',
+            'Verify amplicon purity on Bioanalyzer before Sanger deconvolution and replicate normalization across wells.',
+          ].join('\n'),
+        },
+        {
+          documentId: 'bio-2',
+          path: 'cell-viability.md',
+          title: 'HEK293T Transfection Viability',
+          content: '# Transfection Viability\n\nCas9 ribonucleoprotein transfection viability measured via CellTiter-Glo luminescence.\nFlow cytometry confirms GFP expression peaks at 48 hours post-transfection.',
+        },
+        {
+          documentId: 'pm-1',
+          path: 'q3-roadmap.md',
+          title: 'Q3 Product Roadmap & OKRs',
+          content: '# Q3 Product Strategy\n\nNorth Star metric focuses on weekly active cohort retention and activation funnel conversion.\nEnterprise onboarding NPS target raised to 62 with self-serve pricing tiers.',
+        },
+        {
+          documentId: 'pm-2',
+          path: 'pricing-experiments.md',
+          title: 'Self-Serve Pricing Funnel Study',
+          content: '# Pricing Funnel Study\n\nActivation funnel conversion and cohort retention improved 14 percent after self-serve pricing rollout.\nOKRs tracked weekly by product management.',
+        },
+        {
+          documentId: 'sys-1',
+          path: 'raft-consensus.md',
+          title: 'Raft Consensus Log Replication',
+          content: '---\ncategory: Distributed Systems\n---\n# Raft Leader Election\n\nAppendEntries RPC guarantees log replication monotonicity across quorum followers during leader election timeouts.',
+        },
+      ],
+    })
+
+    assert.ok(Array.isArray(graph.categories) && graph.categories.length >= 3, 'Should dynamically induce >= 3 domain categories')
+    assert.ok(graph.nodes.some((n) => n.type === 'category'), 'Should emit category nodes')
+    assert.ok(graph.nodes.some((n) => n.type === 'chunk'), 'Should emit chunk nodes')
+    assert.ok(graph.edges.some((e) => e.type === 'CATEGORIZED_AS'), 'Should emit CATEGORIZED_AS edges')
+    assert.ok(graph.edges.some((e) => e.type === 'NEXT_CHUNK'), 'Should chain sequential chunks when multi-chunk')
+
+    const storage = new engine.GraphWispStorage(tmpRoot)
+    storage.saveGraph(graph)
+    const wikiRes = wiki.compileKarpathyWiki(tmpRoot, graph, { logAction: 'ingest' })
+    assert.ok(wikiRes.pages.some((p) => p.relPath.startsWith('categories/')))
+
+    // Verify Bloom probe prunes unrelated domains cleanly
+    const bioProbe = wiki.probeGraphBloom(tmpRoot, graph.graphId, {
+      queryTerms: ['CRISPR', 'transfection'],
+      matchMode: 'all',
+    })
+    assert.ok(bioProbe.hits.length >= 1)
+    assert.ok(bioProbe.hits.every((h) => h.documentId.startsWith('bio-')))
+
+    // 2. Large-scale 5,000-chunk sharded Bloom pruning check (simulating 100k–200k scale selectivity)
+    const hugeCats = []
+    const hugeChunks = []
+    for (let c = 0; c < 25; c++) {
+      const catId = `category:domain_${c}`
+      const cBits = bloom.createBloomBytes(2048)
+      const docIds = []
+      const chunkIds = []
+      bloom.addTextToBloom(cBits, `domain_${c} protocol_${c}`)
+      for (let d = 0; d < 200; d++) {
+        const docId = `d_${c}_${d}`
+        const chunkId = `chunk:${docId}:0`
+        const chBits = bloom.createBloomBytes(256)
+        const rareToken = c === 13 && d === 77 ? 'XenoEnzymeAlpha99' : `domain_${c} metric_${d % 17}`
+        bloom.addTextToBloom(chBits, rareToken)
+        bloom.addTextToBloom(cBits, rareToken)
+        docIds.push(docId)
+        chunkIds.push(chunkId)
+        hugeChunks.push({
+          id: chunkId,
+          documentId: docId,
+          documentPath: `cat-${c}/doc-${d}.md`,
+          documentTitle: `Doc ${d}`,
+          chunkIndex: 0,
+          lineStart: 1,
+          lineEnd: 20,
+          tokenCount: 120,
+          summary: rareToken,
+          text: `Content containing ${rareToken}`,
+          keyTerms: [rareToken.toLowerCase()],
+          categoryIds: [catId],
+          bloom: bloom.encodeBloomBase64(chBits),
+        })
+      }
+      hugeCats.push({
+        id: catId,
+        slug: `domain_${c}`,
+        label: `Domain ${c}`,
+        source: 'emergent',
+        docIds,
+        chunkIds,
+        nodeIds: [],
+        topTerms: [`domain_${c}`],
+        relatedCategoryIds: [],
+        coherenceScore: 0.8,
+        bloom: bloom.encodeBloomBase64(cBits),
+      })
+    }
+    const largeIdx = bloom.buildBloomDirectoryIndex({
+      graphId: 'kg_scale_test',
+      categories: hugeCats,
+      chunks: hugeChunks,
+      shardSize: 64,
+    })
+    const largeProbe = bloom.probeBloomIndex(largeIdx, { queryTerms: ['XenoEnzymeAlpha99'], matchMode: 'all', limit: 5 })
+    assert.ok(largeProbe.metrics.pruneRatio >= 0.9, `Expected >=90% Bloom pruning, got ${largeProbe.metrics.pruneRatio}`)
+    assert.ok(largeProbe.hits.some((h) => h.documentId === 'd_13_77'))
+
+    // 3. Verify 4K-context-window local LLM traversal harness stays strictly <= 4096 tokens
+    let mockTurn = 0
+    let observedPromptMaxChars = 0
+    const origFetch = globalThis.fetch
+    globalThis.fetch = async (input, init = {}) => {
+      const url = typeof input === 'string' ? input : input.url
+      if (url.startsWith('http://127.0.0.1:49998/v1')) {
+        const body = JSON.parse(init.body || '{}')
+        const serializedLen = JSON.stringify(body.messages || []).length + JSON.stringify(body.tools || []).length
+        observedPromptMaxChars = Math.max(observedPromptMaxChars, serializedLen)
+        mockTurn++
+        if (mockTurn === 1) {
+          return new Response(JSON.stringify({
+            choices: [{
+              message: {
+                content: null,
+                tool_calls: [{
+                  id: 'b_1',
+                  type: 'function',
+                  function: { name: 'bloom_probe', arguments: JSON.stringify({ queryTerms: ['CRISPR', 'transfection'], limit: 4 }) },
+                }],
+              },
+            }],
+          }), { status: 200, headers: { 'content-type': 'application/json' } })
+        }
+        if (mockTurn === 2) {
+          const probeMsg = body.messages.filter((m) => m.role === 'tool').pop()
+          const parsed = JSON.parse(probeMsg.content)
+          const firstChunkId = parsed.hits[0].chunkId
+          return new Response(JSON.stringify({
+            choices: [{
+              message: {
+                content: null,
+                tool_calls: [{
+                  id: 'c_1',
+                  type: 'function',
+                  function: { name: 'chunk_read', arguments: JSON.stringify({ chunkId: firstChunkId, queryTerms: ['CRISPR', '78'] }) },
+                }],
+              },
+            }],
+          }), { status: 200, headers: { 'content-type': 'application/json' } })
+        }
+        return new Response(JSON.stringify({
+          choices: [{ message: { content: 'CRISPR-Cas9 indel efficiency reached 78% [crispr-protocol.md:L1-L5].' } }],
+        }), { status: 200, headers: { 'content-type': 'application/json' } })
+      }
+      return origFetch(input, init)
+    }
+
+    try {
+      const ragRes = await harness.runLocalGraphRagLoop({
+        storageDir: tmpRoot,
+        graph,
+        question: 'What indel efficiency did CRISPR achieve?',
+        options: {
+          baseUrl: 'http://127.0.0.1:49998/v1',
+          model: 'qwen2.5:3b',
+          contextWindowTokens: 4096,
+          responseReserveTokens: 768,
+        },
+      })
+      assert.equal(ragRes.ok, true)
+      assert.equal(ragRes.fallbackUsed, false)
+      assert.ok(ragRes.maxPromptTokensObserved <= 3328, `Prompt tokens ${ragRes.maxPromptTokensObserved} exceeded 4K reserve ceiling`)
+      assert.ok(ragRes.steps.some((s) => s.tool === 'bloom_probe'))
+      assert.ok(ragRes.steps.some((s) => s.tool === 'chunk_read'))
+      assert.ok(ragRes.citedChunks.length >= 1)
+      assert.ok(ragRes.answer.includes('78%'))
+
+      // Verify deterministic offline fallback when local LLM endpoint is unreachable
+      const offlineRes = await harness.runLocalGraphRagLoop({
+        storageDir: tmpRoot,
+        graph,
+        question: 'Summarize Q3 pricing conversion',
+        options: { baseUrl: 'https://remote.example/v1' },
+      })
+      assert.equal(offlineRes.ok, true)
+      assert.equal(offlineRes.fallbackUsed, true)
+      assert.ok(offlineRes.citedChunks.length >= 1)
+    } finally {
+      globalThis.fetch = origFetch
+    }
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true })
+  }
 })

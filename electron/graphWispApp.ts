@@ -20,15 +20,24 @@ import {
 } from './graphWispEngine.js'
 import {
   appendWikiLog,
+  browseGraphWikiIndex,
   compileKarpathyWiki,
   grepWikiPages,
   listWikiPages,
+  probeGraphBloom,
+  readGraphChunk,
   readWikiPage,
   resolveWikiDir,
   type WikiCompileResult,
   type WikiGrepMatch,
   type WikiPageMeta,
 } from './graphWispWiki.js'
+import {
+  runLocalGraphRagLoop,
+  type LocalHarnessOptions,
+  type LocalHarnessResult,
+} from './graphWispHarness.js'
+import type { BloomProbeResult } from './graphWispBloom.js'
 import {
   getInsyncBackendStatus,
   getPersistedDemoSessionToken,
@@ -623,6 +632,64 @@ export function toggleWatchGraph(graphId: string, enabled: boolean): GraphWispSt
   return getGraphWispStatus()
 }
 
+export function probeGraphBloomById(
+  graphId: string,
+  params: { queryTerms: string[]; matchMode?: 'any' | 'all'; categoryId?: string; limit?: number },
+): BloomProbeResult {
+  const storage = getGraphWispStorage()
+  getGraphWikiDir(graphId)
+  return probeGraphBloom(storage.baseDir, graphId, params)
+}
+
+export function readGraphChunkById(
+  graphId: string,
+  params: {
+    chunkId?: string
+    documentId?: string
+    chunkIndex?: number
+    compress?: boolean
+    queryTerms?: string[]
+    tokenBudget?: number
+  },
+) {
+  const storage = getGraphWispStorage()
+  getGraphWikiDir(graphId)
+  return readGraphChunk(storage.baseDir, graphId, params)
+}
+
+export function browseGraphWikiById(
+  graphId: string,
+  params?: { relPath?: string; offset?: number; limit?: number; tokenBudget?: number },
+) {
+  const storage = getGraphWispStorage()
+  getGraphWikiDir(graphId)
+  return browseGraphWikiIndex(storage.baseDir, graphId, params)
+}
+
+export async function askGraphLocal4k(
+  graphId: string,
+  question: string,
+  options?: LocalHarnessOptions,
+): Promise<LocalHarnessResult> {
+  const storage = getGraphWispStorage()
+  const { graph } = loadGraphById(graphId)
+  if (!graph) {
+    throw new Error(`Knowledge graph "${graphId}" not found.`)
+  }
+  getGraphWikiDir(graphId)
+  return runLocalGraphRagLoop({
+    storageDir: storage.baseDir,
+    graph,
+    question,
+    options: {
+      baseUrl: options?.baseUrl ?? store.get('orchestratorBaseUrl'),
+      model: options?.model ?? store.get('orchestratorModel'),
+      apiKey: options?.apiKey ?? store.get('openaiApiKey'),
+      ...options,
+    },
+  })
+}
+
 export function registerGraphWispInMesh(): void {
   registerHostedApp({
     id: 'graph-wisp',
@@ -630,7 +697,19 @@ export function registerGraphWispInMesh(): void {
     version: '0.1.0',
     description: 'Turn any local folder, docs, PDFs, or code repo into a citation-backed knowledge graph.',
     status: 'running',
-    capabilities: ['knowledge-graph', 'karpathy-markdown-wiki', 'local-folder-index', 'path-finding', 'context-pack', 'curation', 'insync-sync'],
+    capabilities: [
+      'knowledge-graph',
+      'dynamic-categories',
+      'bloom-filter-probe',
+      'chunk-streaming',
+      '4k-local-llm-harness',
+      'karpathy-markdown-wiki',
+      'local-folder-index',
+      'path-finding',
+      'context-pack',
+      'curation',
+      'insync-sync',
+    ],
     localTools: [
       {
         name: 'graphwisp.graphs.list',
@@ -801,6 +880,114 @@ export function registerGraphWispInMesh(): void {
         handler: async (args) =>
           syncGraphToInsync(String(args.graphId || ''), {
             includeWikiDocs: args.includeWikiDocs !== false,
+          }),
+      },
+      {
+        name: 'graphwisp.categories.list',
+        description: 'List dynamic, domain-agnostic on-the-fly categories induced for a knowledge graph.',
+        inputSchema: {
+          type: 'object',
+          properties: { graphId: { type: 'string' } },
+          required: ['graphId'],
+        },
+        handler: (args) => {
+          const { graph } = loadGraphById(String(args.graphId || ''))
+          if (!graph) throw new Error('Knowledge graph not found.')
+          return { graphId: graph.graphId, categories: graph.categories ?? [] }
+        },
+      },
+      {
+        name: 'graphwisp.bloom_probe',
+        description:
+          'Fast multi-tier Bloom filter tool (Category -> Shard -> Chunk) for 100k–200k doc graphs without ingesting raw files or vector stores.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            graphId: { type: 'string' },
+            queryTerms: { type: 'array', items: { type: 'string' } },
+            matchMode: { type: 'string', enum: ['any', 'all'] },
+            categoryId: { type: 'string' },
+            limit: { type: 'number' },
+          },
+          required: ['graphId', 'queryTerms'],
+        },
+        handler: (args) =>
+          probeGraphBloomById(String(args.graphId || ''), {
+            queryTerms: Array.isArray(args.queryTerms) ? args.queryTerms.map(String) : [],
+            matchMode: args.matchMode === 'all' ? 'all' : 'any',
+            categoryId: typeof args.categoryId === 'string' ? args.categoryId : undefined,
+            limit: typeof args.limit === 'number' ? args.limit : 12,
+          }),
+      },
+      {
+        name: 'graphwisp.chunk_read',
+        description:
+          'Read a single sharded document chunk with deterministic token compression and [file:line] provenance (4K-context safe).',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            graphId: { type: 'string' },
+            chunkId: { type: 'string' },
+            documentId: { type: 'string' },
+            chunkIndex: { type: 'number' },
+            queryTerms: { type: 'array', items: { type: 'string' } },
+            tokenBudget: { type: 'number' },
+            compress: { type: 'boolean' },
+          },
+          required: ['graphId'],
+        },
+        handler: (args) =>
+          readGraphChunkById(String(args.graphId || ''), {
+            chunkId: typeof args.chunkId === 'string' ? args.chunkId : undefined,
+            documentId: typeof args.documentId === 'string' ? args.documentId : undefined,
+            chunkIndex: typeof args.chunkIndex === 'number' ? args.chunkIndex : undefined,
+            queryTerms: Array.isArray(args.queryTerms) ? args.queryTerms.map(String) : undefined,
+            tokenBudget: typeof args.tokenBudget === 'number' ? args.tokenBudget : 260,
+            compress: args.compress !== false,
+          }),
+      },
+      {
+        name: 'graphwisp.wiki.browse',
+        description: 'Paginated reader for index.md or categories/*.md sized for 4K context windows.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            graphId: { type: 'string' },
+            relPath: { type: 'string' },
+            offset: { type: 'number' },
+            tokenBudget: { type: 'number' },
+          },
+          required: ['graphId'],
+        },
+        handler: (args) =>
+          browseGraphWikiById(String(args.graphId || ''), {
+            relPath: typeof args.relPath === 'string' ? args.relPath : 'index.md',
+            offset: typeof args.offset === 'number' ? args.offset : 0,
+            tokenBudget: typeof args.tokenBudget === 'number' ? args.tokenBudget : 400,
+          }),
+      },
+      {
+        name: 'graphwisp.local_llm_ask',
+        description:
+          'Run the 4K-context-window Bloom traversal + token compression loop against a local LLM (e.g. Ollama) over any graph size.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            graphId: { type: 'string' },
+            question: { type: 'string' },
+            baseUrl: { type: 'string' },
+            model: { type: 'string' },
+            contextWindowTokens: { type: 'number' },
+            categoryId: { type: 'string' },
+          },
+          required: ['graphId', 'question'],
+        },
+        handler: async (args) =>
+          askGraphLocal4k(String(args.graphId || ''), String(args.question || ''), {
+            baseUrl: typeof args.baseUrl === 'string' ? args.baseUrl : undefined,
+            model: typeof args.model === 'string' ? args.model : undefined,
+            contextWindowTokens: typeof args.contextWindowTokens === 'number' ? args.contextWindowTokens : 4096,
+            categoryId: typeof args.categoryId === 'string' ? args.categoryId : undefined,
           }),
       },
     ],

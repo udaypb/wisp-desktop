@@ -18,6 +18,8 @@ const NODE_COLORS: Record<GraphNodeType, { fill: string; stroke: string; darkTex
   document: { fill: '#38bdf8', stroke: '#0284c7', darkText: '#e0f2fe', lightText: '#0c4a6e' },
   folder: { fill: '#64748b', stroke: '#475569', darkText: '#e2e8f0', lightText: '#1e293b' },
   section: { fill: '#818cf8', stroke: '#4f46e5', darkText: '#e0e7ff', lightText: '#312e81' },
+  chunk: { fill: '#2dd4bf', stroke: '#0d9488', darkText: '#ccfbf1', lightText: '#115e59' },
+  category: { fill: '#ec4899', stroke: '#be185d', darkText: '#fce7f3', lightText: '#831843' },
   concept: { fill: '#fb923c', stroke: '#ea580c', darkText: '#ffedd5', lightText: '#7c2d12' },
   entity: { fill: '#fbbf24', stroke: '#d97706', darkText: '#fef3c7', lightText: '#78350f' },
   symbol: { fill: '#c084fc', stroke: '#9333ea', darkText: '#f3e8ff', lightText: '#581c87' },
@@ -27,9 +29,11 @@ const NODE_COLORS: Record<GraphNodeType, { fill: string; stroke: string; darkTex
 }
 
 const TYPE_TIER: Record<GraphNodeType, number> = {
+  category: 0,
   folder: 0,
   document: 1,
   section: 2,
+  chunk: 2,
   symbol: 3,
   entity: 3,
   concept: 4,
@@ -40,15 +44,19 @@ const TYPE_TIER: Record<GraphNodeType, number> = {
 
 function nodeRadius(n: GraphNode): number {
   const base =
-    n.type === 'document'
-      ? 11
-      : n.type === 'folder'
-        ? 10
-        : n.type === 'section'
-          ? 8
-          : n.type === 'tag' || n.type === 'external_ref'
-            ? 6.5
-            : 8.5
+    n.type === 'category'
+      ? 13
+      : n.type === 'document'
+        ? 11
+        : n.type === 'folder'
+          ? 10
+          : n.type === 'section'
+            ? 8
+            : n.type === 'chunk'
+              ? 6.5
+              : n.type === 'tag' || n.type === 'external_ref'
+                ? 6.5
+                : 8.5
   return base + Math.min(8, n.weight * 5 + Math.sqrt(n.degree) * 0.9)
 }
 

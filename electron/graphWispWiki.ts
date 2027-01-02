@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import {
+  getGraphBuildArtifacts,
   stableHash,
   validateGraphId,
   type GraphCluster,
@@ -8,8 +9,19 @@ import {
   type GraphNode,
   type KnowledgeGraph,
 } from './graphWispEngine.js'
+import {
+  buildBloomDirectoryIndex,
+  compressMarkdownChunk,
+  estimateTokens,
+  loadBloomDirectory,
+  probeBloomIndex,
+  readShardedChunk,
+  saveBloomDirectory,
+  type BloomProbeResult,
+  type DocumentChunkRecord,
+} from './graphWispBloom.js'
 
-export type WikiPageKind = 'index' | 'log' | 'source' | 'concept' | 'cluster'
+export type WikiPageKind = 'index' | 'log' | 'category' | 'source' | 'concept' | 'cluster'
 
 export interface WikiPageMeta {
   relPath: string
@@ -17,6 +29,7 @@ export interface WikiPageMeta {
   kind: WikiPageKind
   nodeId?: string
   clusterId?: string
+  categoryId?: string
   summary: string
   byteSize: number
 }
@@ -66,6 +79,9 @@ export function buildNodeToWikiPathMap(graph: KnowledgeGraph): Map<string, strin
   for (const node of graph.nodes) {
     if (node.type === 'document') {
       map.set(node.id, `sources/${slugifyFile(node.label, node.id)}.md`)
+    } else if (node.type === 'category') {
+      const slug = typeof node.metadata?.slug === 'string' && node.metadata.slug ? node.metadata.slug : slugifyFile(node.label, node.id)
+      map.set(node.id, `categories/${slug}.md`)
     } else if (
       node.type === 'concept' ||
       node.type === 'entity' ||
@@ -132,9 +148,10 @@ export function compileKarpathyWiki(
   const sourcesDir = path.join(wikiDir, 'sources')
   const conceptsDir = path.join(wikiDir, 'concepts')
   const clustersDir = path.join(wikiDir, 'clusters')
+  const categoriesDir = path.join(wikiDir, 'categories')
 
   // Clean generated subdirs while preserving append-only log.md
-  for (const dir of [sourcesDir, conceptsDir, clustersDir]) {
+  for (const dir of [sourcesDir, conceptsDir, clustersDir, categoriesDir]) {
     if (fs.existsSync(dir)) {
       fs.rmSync(dir, { recursive: true, force: true })
     }
@@ -430,7 +447,72 @@ export function compileKarpathyWiki(
     })
   }
 
-  // 4. Write master Karpathy index.md
+  // 3b. Compile Dynamic On-the-Fly Category hub pages (categories/*.md)
+  const categoriesList = graph.categories ?? []
+  const catById = new Map(categoriesList.map((c) => [c.id, c]))
+  for (const cat of categoriesList) {
+    const relPath = nodeWikiMap.get(cat.id) ?? `categories/${cat.slug}.md`
+    const catDocs = cat.docIds
+      .map((did) => docNodes.find((d) => d.id === `doc:${did}` || d.canonicalKey === did))
+      .filter((n): n is GraphNode => Boolean(n))
+    const catConcepts = cat.nodeIds
+      .map((nid) => nodeMap.get(nid))
+      .filter((n): n is GraphNode => Boolean(n && ['concept', 'entity', 'symbol'].includes(n.type)))
+      .sort((a, b) => b.weight - a.weight)
+
+    const lines: string[] = [
+      '---',
+      `title: ${escapeYaml(cat.label)}`,
+      `kind: category`,
+      `categoryId: ${escapeYaml(cat.id)}`,
+      `source: ${escapeYaml(cat.source)}`,
+      `documentCount: ${cat.docIds.length}`,
+      `chunkCount: ${cat.chunkIds.length}`,
+      '---',
+      '',
+      `# Category: ${cat.label}`,
+      '',
+      `> Dynamically induced category (\`${cat.source}\`) · **${cat.docIds.length}** document(s) · **${cat.chunkIds.length}** semantic chunk(s) · Coherence \`${cat.coherenceScore}\``,
+      '',
+    ]
+    if (cat.topTerms.length > 0) {
+      lines.push(`**Defining Terms:** ${cat.topTerms.map((t) => `\`${t}\``).join(', ')}`, '')
+    }
+    if (cat.relatedCategoryIds.length > 0) {
+      lines.push('## Related Categories')
+      for (const peerId of cat.relatedCategoryIds) {
+        const peer = catById.get(peerId)
+        if (peer) lines.push(`- ${wikiLinkFor(peer.label, `categories/${peer.slug}.md`)} (${peer.docIds.length} docs)`)
+      }
+      lines.push('')
+    }
+    if (catDocs.length > 0) {
+      lines.push('## Source Documents')
+      for (const d of catDocs.slice(0, 120)) {
+        const chCount = Number(d.metadata?.chunkCount ?? 1)
+        lines.push(`- ${wikiLinkFor(d.label, nodeWikiMap.get(d.id))} (\`${String(d.metadata?.path ?? d.canonicalKey)}\`, ${chCount} chunk(s))`)
+      }
+      lines.push('')
+    }
+    if (catConcepts.length > 0) {
+      lines.push('## Domain Concepts & Symbols')
+      for (const c of catConcepts.slice(0, 40)) {
+        lines.push(`- ${wikiLinkFor(c.label, nodeWikiMap.get(c.id))} \`[${c.type}]\` (weight ${c.weight})`)
+      }
+      lines.push('')
+    }
+    lines.push('---', `Back to [[index|Wiki Index]]`)
+
+    writeWikiFile(relPath, lines.join('\n'), {
+      title: `Category: ${cat.label}`,
+      kind: 'category',
+      nodeId: cat.id,
+      categoryId: cat.id,
+      summary: `${cat.docIds.length} docs · ${cat.topTerms.slice(0, 4).join(', ')}`,
+    })
+  }
+
+  // 4. Write master Karpathy index.md (bounded for 100k–200k scalability)
   const indexLines: string[] = [
     '---',
     `title: ${escapeYaml(`${graph.name} — Wiki Index`)}`,
@@ -441,12 +523,23 @@ export function compileKarpathyWiki(
     '',
     `# ${graph.name} — Knowledge Wiki Index`,
     '',
-    `> **Karpathy-Style Compiled Markdown Knowledge Base** (no vector store — pure linked Markdown + graph provenance).`,
-    `> Source: \`${graph.rootPathLabel}\` · **${graph.summary.documentCount}** sources · **${graph.summary.nodeCount}** nodes · **${graph.summary.edgeCount}** edges · Updated \`${graph.updatedAt.slice(0, 16)}\``,
+    `> **Karpathy-Style Compiled Markdown Knowledge Base** (no vector store — pure linked Markdown + Bloom shard index + graph provenance).`,
+    `> Source: \`${graph.rootPathLabel}\` · **${graph.summary.documentCount}** sources · **${graph.chunkCount ?? graph.summary.chunkCount ?? 0}** chunks · **${categoriesList.length}** dynamic categories · **${graph.summary.nodeCount}** nodes · **${graph.summary.edgeCount}** edges · Updated \`${graph.updatedAt.slice(0, 16)}\``,
     '',
     `- Read [[log|Wiki Changelog]] for chronological updates.`,
     '',
   ]
+
+  if (categoriesList.length > 0) {
+    indexLines.push('## Dynamic Categories (Induced On-the-Fly)')
+    for (const cat of categoriesList.slice(0, 50)) {
+      const terms = cat.topTerms.slice(0, 4).join(', ')
+      indexLines.push(
+        `- ${wikiLinkFor(cat.label, `categories/${cat.slug}.md`)} (${cat.docIds.length} docs, ${cat.chunkIds.length} chunks)${terms ? ` — ${terms}` : ''}`,
+      )
+    }
+    indexLines.push('')
+  }
 
   if (graph.summary.bridgeConcepts.length > 0) {
     indexLines.push('## Bridge Concepts (Cross-Document Hubs)')
@@ -469,10 +562,13 @@ export function compileKarpathyWiki(
     indexLines.push('')
   }
 
-  indexLines.push('## Source Pages')
-  for (const d of docNodes) {
+  indexLines.push(`## Source Pages (${docNodes.length} total)`)
+  for (const d of docNodes.slice(0, 200)) {
     const excerpt = oneLineSummary(d.evidence[0]?.excerpt, String(d.metadata?.path ?? d.canonicalKey))
     indexLines.push(`- ${wikiLinkFor(d.label, nodeWikiMap.get(d.id))} (\`${String(d.metadata?.path ?? d.canonicalKey)}\`) — ${excerpt}`)
+  }
+  if (docNodes.length > 200) {
+    indexLines.push(`- *(${docNodes.length - 200} additional sources indexed in Bloom directory & category pages — use \`bloom_probe\` to search cleanly)*`)
   }
   indexLines.push('')
 
@@ -486,8 +582,40 @@ export function compileKarpathyWiki(
   writeWikiFile('index.md', indexLines.join('\n'), {
     title: `${graph.name} — Index`,
     kind: 'index',
-    summary: `Master index of ${docNodes.length} sources and ${conceptNodes.length} concept pages`,
+    summary: `Master index of ${docNodes.length} sources, ${categoriesList.length} categories, and ${conceptNodes.length} concepts`,
   })
+
+  // 4b. Persist sharded BloomDirectoryIndex + chunks/*.json (preserves existing shards if graph was reloaded without raw bodies)
+  const artifacts = getGraphBuildArtifacts(graph)
+  if (artifacts) {
+    saveBloomDirectory(wikiDir, artifacts.bloomIndex, artifacts.chunks)
+  } else if (!fs.existsSync(path.join(wikiDir, 'bloom-index.json'))) {
+    const fallbackChunks: DocumentChunkRecord[] = docNodes.map((d) => {
+      const catIds = Array.isArray(d.metadata?.categoryIds) ? (d.metadata?.categoryIds as string[]) : []
+      const text = [d.label, String(d.metadata?.path ?? ''), ...d.evidence.map((e) => e.excerpt)].join('\n')
+      return {
+        id: `chunk:${d.canonicalKey}:0`,
+        documentId: d.canonicalKey,
+        documentPath: String(d.metadata?.path ?? d.canonicalKey),
+        documentTitle: d.label,
+        chunkIndex: 0,
+        lineStart: d.evidence[0]?.lineStart ?? 1,
+        lineEnd: d.evidence[0]?.lineEnd ?? 1,
+        tokenCount: estimateTokens(text),
+        summary: oneLineSummary(d.evidence[0]?.excerpt, d.label),
+        text,
+        keyTerms: [],
+        categoryIds: catIds,
+        bloom: '',
+      }
+    })
+    const fallbackIdx = buildBloomDirectoryIndex({
+      graphId: graph.graphId,
+      categories: categoriesList,
+      chunks: fallbackChunks,
+    })
+    saveBloomDirectory(wikiDir, fallbackIdx, fallbackChunks)
+  }
 
   // 5. Ensure log.md exists / append entry if requested
   if (options?.logAction) {
@@ -530,14 +658,17 @@ export function listWikiPages(baseStorageDir: string, graphId: string): WikiPage
             ? 'index'
             : relPath === 'log.md'
               ? 'log'
-              : relPath.startsWith('sources/')
-                ? 'source'
-                : relPath.startsWith('clusters/')
-                  ? 'cluster'
-                  : 'concept'
+              : relPath.startsWith('categories/')
+                ? 'category'
+                : relPath.startsWith('sources/')
+                  ? 'source'
+                  : relPath.startsWith('clusters/')
+                    ? 'cluster'
+                    : 'concept'
         const titleMatch = raw.match(/^#\s+(.+)$/m)
         const nodeIdMatch = raw.match(/^nodeId:\s*"([^"]+)"/m)
         const clusterIdMatch = raw.match(/^clusterId:\s*"([^"]+)"/m)
+        const categoryIdMatch = raw.match(/^categoryId:\s*"([^"]+)"/m)
         const firstQuote = raw.match(/^>\s+(.+)$/m)
         results.push({
           relPath,
@@ -545,6 +676,7 @@ export function listWikiPages(baseStorageDir: string, graphId: string): WikiPage
           kind,
           ...(nodeIdMatch?.[1] ? { nodeId: nodeIdMatch[1] } : {}),
           ...(clusterIdMatch?.[1] ? { clusterId: clusterIdMatch[1] } : {}),
+          ...(categoryIdMatch?.[1] ? { categoryId: categoryIdMatch[1] } : {}),
           summary: oneLineSummary(firstQuote?.[1], relPath),
           byteSize: Buffer.byteLength(raw, 'utf-8'),
         })
@@ -553,7 +685,7 @@ export function listWikiPages(baseStorageDir: string, graphId: string): WikiPage
   }
   walk(wikiDir)
 
-  const order: Record<WikiPageKind, number> = { index: 0, log: 1, cluster: 2, source: 3, concept: 4 }
+  const order: Record<WikiPageKind, number> = { index: 0, log: 1, category: 2, cluster: 3, source: 4, concept: 5 }
   return results.sort((a, b) => order[a.kind] - order[b.kind] || a.title.localeCompare(b.title))
 }
 
@@ -636,4 +768,175 @@ export function grepWikiPages(
   }
 
   return matches.sort((a, b) => b.score - a.score || a.relPath.localeCompare(b.relPath)).slice(0, limit)
+}
+
+export function probeGraphBloom(
+  baseStorageDir: string,
+  graphId: string,
+  params: { queryTerms: string[]; matchMode?: 'any' | 'all'; categoryId?: string; limit?: number },
+): BloomProbeResult {
+  const wikiDir = resolveWikiDir(baseStorageDir, graphId)
+  const index = loadBloomDirectory(wikiDir)
+  if (!index) {
+    return {
+      graphId,
+      queryTerms: params.queryTerms,
+      matchMode: params.matchMode === 'all' ? 'all' : 'any',
+      matchedCategories: [],
+      hits: [],
+      metrics: {
+        totalDocs: 0,
+        totalChunks: 0,
+        shardsTotal: 0,
+        shardsScanned: 0,
+        shardsPruned: 0,
+        chunksEvaluated: 0,
+        chunksMatched: 0,
+        pruneRatio: 1,
+        latencyMs: 0,
+      },
+    }
+  }
+  return probeBloomIndex(index, params)
+}
+
+export function readGraphChunk(
+  baseStorageDir: string,
+  graphId: string,
+  params: {
+    chunkId?: string
+    documentId?: string
+    chunkIndex?: number
+    compress?: boolean
+    queryTerms?: string[]
+    tokenBudget?: number
+  },
+): {
+  found: boolean
+  chunk?: {
+    id: string
+    documentId: string
+    documentPath: string
+    documentTitle: string
+    chunkIndex: number
+    lineStart: number
+    lineEnd: number
+    sectionHeading?: string
+    originalTokens: number
+    returnedTokens: number
+    compressionRatio: number
+    content: string
+    categoryIds: string[]
+    prevChunkId?: string
+    nextChunkId?: string
+  }
+} {
+  const wikiDir = resolveWikiDir(baseStorageDir, graphId)
+  let targetChunkId = params.chunkId?.trim()
+  if (!targetChunkId && params.documentId) {
+    const idx = Math.max(0, Math.floor(params.chunkIndex ?? 0))
+    targetChunkId = `chunk:${params.documentId}:${idx}`
+  }
+  if (!targetChunkId) return { found: false }
+
+  const chunk = readShardedChunk(wikiDir, targetChunkId)
+  if (!chunk) return { found: false }
+
+  const citationPrefix = `[${chunk.documentPath}:${chunk.lineStart}-${chunk.lineEnd}${chunk.sectionHeading ? ` § ${chunk.sectionHeading}` : ''}] (${chunk.documentTitle})`
+  const shouldCompress = params.compress !== false
+  const budget = Math.max(50, Math.min(1200, Math.floor(params.tokenBudget ?? 280)))
+
+  if (shouldCompress) {
+    const comp = compressMarkdownChunk(chunk.text, {
+      tokenBudget: budget,
+      queryTerms: params.queryTerms,
+      citationPrefix,
+    })
+    return {
+      found: true,
+      chunk: {
+        id: chunk.id,
+        documentId: chunk.documentId,
+        documentPath: chunk.documentPath,
+        documentTitle: chunk.documentTitle,
+        chunkIndex: chunk.chunkIndex,
+        lineStart: chunk.lineStart,
+        lineEnd: chunk.lineEnd,
+        ...(chunk.sectionHeading ? { sectionHeading: chunk.sectionHeading } : {}),
+        originalTokens: comp.originalTokens,
+        returnedTokens: comp.compressedTokens,
+        compressionRatio: comp.ratio,
+        content: comp.compressed,
+        categoryIds: chunk.categoryIds,
+        ...(chunk.prevChunkId ? { prevChunkId: chunk.prevChunkId } : {}),
+        ...(chunk.nextChunkId ? { nextChunkId: chunk.nextChunkId } : {}),
+      },
+    }
+  }
+
+  const rawOut = `${citationPrefix}\n${chunk.text}`
+  return {
+    found: true,
+    chunk: {
+      id: chunk.id,
+      documentId: chunk.documentId,
+      documentPath: chunk.documentPath,
+      documentTitle: chunk.documentTitle,
+      chunkIndex: chunk.chunkIndex,
+      lineStart: chunk.lineStart,
+      lineEnd: chunk.lineEnd,
+      ...(chunk.sectionHeading ? { sectionHeading: chunk.sectionHeading } : {}),
+      originalTokens: estimateTokens(chunk.text),
+      returnedTokens: estimateTokens(rawOut),
+      compressionRatio: 1,
+      content: rawOut,
+      categoryIds: chunk.categoryIds,
+      ...(chunk.prevChunkId ? { prevChunkId: chunk.prevChunkId } : {}),
+      ...(chunk.nextChunkId ? { nextChunkId: chunk.nextChunkId } : {}),
+    },
+  }
+}
+
+export function browseGraphWikiIndex(
+  baseStorageDir: string,
+  graphId: string,
+  params?: { relPath?: string; offset?: number; limit?: number; tokenBudget?: number },
+): {
+  relPath: string
+  totalLines: number
+  offset: number
+  nextOffset: number | null
+  estimatedTokens: number
+  content: string
+} | null {
+  const relPath = params?.relPath?.trim() || 'index.md'
+  const page = readWikiPage(baseStorageDir, graphId, relPath)
+  if (!page) return null
+
+  const lines = page.content.split(/\r?\n/)
+  const offset = Math.max(0, Math.floor(params?.offset ?? 0))
+  const limit = Math.max(10, Math.min(200, Math.floor(params?.limit ?? 60)))
+  const tokenBudget = Math.max(80, Math.min(1600, Math.floor(params?.tokenBudget ?? 420)))
+  const charBudget = tokenBudget * 4
+
+  const collected: string[] = []
+  let chars = 0
+  let endIdx = offset
+  for (let i = offset; i < Math.min(lines.length, offset + limit); i++) {
+    const ln = lines[i] ?? ''
+    if (chars + ln.length + 1 > charBudget && collected.length > 0) break
+    collected.push(ln)
+    chars += ln.length + 1
+    endIdx = i + 1
+  }
+
+  const content = collected.join('\n')
+  return {
+    relPath: page.relPath,
+    totalLines: lines.length,
+    offset,
+    nextOffset: endIdx < lines.length ? endIdx : null,
+    estimatedTokens: estimateTokens(content),
+    content,
+  }
 }

@@ -45,11 +45,13 @@ import type { WikiGrepMatch, WikiPageMeta } from '../../electron/graphWispWiki'
 import { GraphCanvas, type GraphLayoutMode } from './GraphCanvas'
 
 const ALL_NODE_TYPES: Array<{ type: GraphNodeType; label: string; dotClass: string }> = [
+  { type: 'category', label: 'Categories', dotClass: 'bg-pink-500' },
   { type: 'document', label: 'Documents', dotClass: 'bg-sky-400' },
   { type: 'concept', label: 'Concepts', dotClass: 'bg-orange-400' },
   { type: 'entity', label: 'Entities', dotClass: 'bg-amber-400' },
   { type: 'symbol', label: 'Code Symbols', dotClass: 'bg-purple-400' },
   { type: 'section', label: 'Sections', dotClass: 'bg-indigo-400' },
+  { type: 'chunk', label: 'Chunks', dotClass: 'bg-teal-400' },
   { type: 'tag', label: 'Tags', dotClass: 'bg-emerald-400' },
   { type: 'folder', label: 'Folders', dotClass: 'bg-slate-400' },
   { type: 'external_ref', label: 'Links / Refs', dotClass: 'bg-slate-500' },
@@ -58,6 +60,9 @@ const ALL_NODE_TYPES: Array<{ type: GraphNodeType; label: string; dotClass: stri
 
 const ALL_EDGE_TYPES: GraphEdgeType[] = [
   'CONTAINS',
+  'NEXT_CHUNK',
+  'CATEGORIZED_AS',
+  'RELATED_CATEGORY',
   'MENTIONS',
   'LINKS_TO',
   'IMPORTS',
@@ -88,10 +93,15 @@ export function GraphWisp() {
   const [wikiGrepQuery, setWikiGrepQuery] = useState('')
   const [wikiGrepResults, setWikiGrepResults] = useState<WikiGrepMatch[]>([])
   const [visibleNodeTypes, setVisibleNodeTypes] = useState<Set<GraphNodeType>>(
-    () => new Set(['document', 'concept', 'entity', 'symbol', 'section', 'tag', 'annotation', 'external_ref']),
+    () => new Set(['category', 'document', 'concept', 'entity', 'symbol', 'section', 'tag', 'annotation', 'external_ref']),
   )
   const [visibleEdgeTypes] = useState<Set<string>>(() => new Set(ALL_EDGE_TYPES))
   const [selectedClusterId, setSelectedClusterId] = useState<string | null>(null)
+  const [bloomQuery, setBloomQuery] = useState('')
+  const [bloomSummary, setBloomSummary] = useState<string | null>(null)
+  const [localQuestion, setLocalQuestion] = useState('')
+  const [localAnswerText, setLocalAnswerText] = useState<string | null>(null)
+  const [localAskBusy, setLocalAskBusy] = useState(false)
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null)
   const [focusNodeId, setFocusNodeId] = useState<string | null>(null)
@@ -1029,6 +1039,35 @@ export function GraphWisp() {
                   </div>
                 </div>
 
+                {activeGraph.categories && activeGraph.categories.length > 0 ? (
+                  <div>
+                    <div className="mb-2 flex items-center justify-between">
+                      <span className="font-mono text-[10px] font-semibold tracking-wider text-wisp-text-muted">
+                        DYNAMIC CATEGORIES ({activeGraph.categories.length})
+                      </span>
+                    </div>
+                    <div className="space-y-1">
+                      {activeGraph.categories.slice(0, 12).map((cat) => (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          onClick={() => setSelectedNodeId(cat.id)}
+                          className={`flex w-full items-center justify-between rounded-md px-2 py-1 text-left text-xs ${
+                            selectedNodeId === cat.id
+                              ? 'bg-pink-500/15 font-medium text-pink-800 dark:text-pink-200'
+                              : 'text-wisp-text-secondary hover:bg-wisp-hover'
+                          }`}
+                        >
+                          <span className="truncate">{cat.label}</span>
+                          <span className="ml-2 shrink-0 font-mono text-[10px] text-wisp-text-muted">
+                            {cat.docIds.length}d/{cat.chunkIds.length}c
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+
                 <div>
                   <div className="mb-2 flex items-center justify-between">
                     <span className="font-mono text-[10px] font-semibold tracking-wider text-wisp-text-muted">
@@ -1494,6 +1533,82 @@ export function GraphWisp() {
                     </button>
                   </div>
                 ) : null}
+
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <span className="font-mono text-[10px] font-semibold tracking-wider text-wisp-text-muted">
+                      BLOOM PROBE & 4K LOCAL LLM
+                    </span>
+                  </div>
+                  <div className="wisp-glass-card space-y-2 rounded-lg p-2.5 text-xs">
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        value={bloomQuery}
+                        onChange={(e) => setBloomQuery(e.target.value)}
+                        placeholder="Bloom shard probe terms…"
+                        className="wisp-input flex-1 px-2 py-1 text-[11px]"
+                      />
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (!activeGraph || !bloomQuery.trim()) return
+                          const res = await window.wisp.probeGraphWispBloom(activeGraph.graphId, {
+                            queryTerms: bloomQuery.trim().split(/\s+/),
+                            limit: 6,
+                          })
+                          setBloomSummary(
+                            `Pruned ${Math.round(res.metrics.pruneRatio * 100)}% (${res.metrics.chunksEvaluated}/${res.metrics.totalChunks} chunks in ${res.metrics.latencyMs}ms) · ${res.hits.length} hit(s)` +
+                              (res.hits[0] ? `\nTop: [${res.hits[0].documentPath}:L${res.hits[0].lineStart}] ${res.hits[0].summary}` : ''),
+                          )
+                        }}
+                        className="wisp-btn-subtle rounded border border-wisp-border bg-wisp-surface px-2 py-1 text-[11px] font-medium"
+                      >
+                        Probe
+                      </button>
+                    </div>
+                    {bloomSummary ? (
+                      <pre className="whitespace-pre-wrap font-mono text-[10px] text-orange-700 dark:text-orange-300">
+                        {bloomSummary}
+                      </pre>
+                    ) : null}
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        value={localQuestion}
+                        onChange={(e) => setLocalQuestion(e.target.value)}
+                        placeholder="Ask 4K LLM across graph…"
+                        className="wisp-input flex-1 px-2 py-1 text-[11px]"
+                      />
+                      <button
+                        type="button"
+                        disabled={localAskBusy}
+                        onClick={async () => {
+                          if (!activeGraph || !localQuestion.trim()) return
+                          setLocalAskBusy(true)
+                          try {
+                            const res = await window.wisp.askGraphWispLocal(activeGraph.graphId, localQuestion, {
+                              contextWindowTokens: 4096,
+                            })
+                            setLocalAnswerText(
+                              `[${res.maxPromptTokensObserved}/${res.contextWindowTokens} tok · ${res.steps.length} step(s)]\n${res.answer}`,
+                            )
+                          } finally {
+                            setLocalAskBusy(false)
+                          }
+                        }}
+                        className="wisp-btn-primary rounded px-2 py-1 text-[11px] font-medium"
+                      >
+                        {localAskBusy ? '…' : 'Ask 4K'}
+                      </button>
+                    </div>
+                    {localAnswerText ? (
+                      <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap font-mono text-[10px] text-wisp-text-secondary">
+                        {localAnswerText}
+                      </pre>
+                    ) : null}
+                  </div>
+                </div>
 
                 <div>
                   <div className="mb-1.5 flex items-center justify-between">

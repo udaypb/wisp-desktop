@@ -12,6 +12,7 @@ import { closeInsyncWindow, ensureInsyncWebServer, getInsyncStatus, launchInsync
 import { getInsyncBackendStatus, setEnsureWebServerPortFn, setInsyncBackendStatusListener, startInsyncBackend, stopInsyncBackend, syncInsyncAgentDiscovery } from './insyncBackend.js'
 import {
   applyCurationAction,
+  askGraphLocal4k,
   closeGraphWispWindow,
   deleteGraphById,
   enrichGraphById,
@@ -24,7 +25,9 @@ import {
   listAllGraphs,
   listGraphWikiPages,
   loadGraphById,
+  probeGraphBloomById,
   queryGraphById,
+  readGraphChunkById,
   readGraphWikiPage,
   rebuildGraph,
   registerGraphWispInMesh,
@@ -511,6 +514,15 @@ function wireIpc() {
   ipcMain.handle('graphwisp:sync-insync', (_event, graphId: string, includeWikiDocs?: boolean) =>
     syncGraphToInsync(graphId, { includeWikiDocs }),
   )
+  ipcMain.handle('graphwisp:bloom-probe', (_event, graphId: string, params: { queryTerms: string[]; matchMode?: 'any' | 'all'; categoryId?: string; limit?: number }) =>
+    probeGraphBloomById(graphId, params),
+  )
+  ipcMain.handle('graphwisp:chunk-read', (_event, graphId: string, params: { chunkId?: string; documentId?: string; chunkIndex?: number; compress?: boolean; queryTerms?: string[]; tokenBudget?: number }) =>
+    readGraphChunkById(graphId, params),
+  )
+  ipcMain.handle('graphwisp:local-ask', (_event, graphId: string, question: string, options?: import('./graphWispHarness.js').LocalHarnessOptions) =>
+    askGraphLocal4k(graphId, question, options),
+  )
   ipcMain.handle('graphwisp:send-to-ai', async (_event, text: string, target?: 'browser' | 'codex') => {
     const clean = text.trim()
     if (!clean) return { ok: false, error: 'Context pack is empty.' }
@@ -677,7 +689,21 @@ function wireIpc() {
   ipcMain.handle('launcher:focus', async () => {
     await createLauncher()
   })
-  ipcMain.handle('shell:open-external', (_event, url: string) => shell.openExternal(url))
+  ipcMain.handle('shell:open-external', (_event, url: string) => {
+    if (typeof url !== 'string' || !url.trim()) {
+      throw new Error('Invalid external URL')
+    }
+    let parsed: URL
+    try {
+      parsed = new URL(url)
+    } catch {
+      throw new Error('Invalid external URL')
+    }
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      throw new Error(`Disallowed external URL scheme: ${parsed.protocol}`)
+    }
+    return shell.openExternal(parsed.toString())
+  })
 
   ipcMain.handle('settings:get', () => store.store)
 

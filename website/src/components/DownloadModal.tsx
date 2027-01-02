@@ -37,7 +37,7 @@ export function DownloadModal({ open, onClose }: Props) {
 
   return (
     <div
-      className="uiModalScrim"
+      className="appleModalScrim"
       role="dialog"
       aria-modal="true"
       aria-labelledby="wisp-download-title"
@@ -45,37 +45,38 @@ export function DownloadModal({ open, onClose }: Props) {
         if (e.target === e.currentTarget) onClose()
       }}
     >
-      <div className="uiModalContent">
-        <div className="uiModalHeader">
-          <h3 id="wisp-download-title">Download Wisp Desktop for macOS</h3>
+      <div className="appleModalSheet appleModalSheet--narrow">
+        <div className="appleModalHeader">
+          <div>
+            <span className="appleModalCategory">macOS 13 Ventura or newer</span>
+            <h3 id="wisp-download-title">Download Wisp Desktop</h3>
+          </div>
           <button
             type="button"
-            className="uiModalCloseBtn"
+            className="appleModalClose"
             onClick={onClose}
             aria-label="Close download modal"
           >
-            <X size={16} />
+            <X size={18} />
           </button>
         </div>
 
-        <div className="uiModalBody">
-          <div className="downloadOptionCard">
+        <div className="appleModalBody">
+          <div className="appleDownloadCard">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-              <strong style={{ color: 'var(--wisp-text)', fontSize: '0.96rem' }}>
-                macOS Desktop App (.dmg)
-              </strong>
-              <span className="navOsPill">{DOWNLOAD_CONFIG.version} · macOS 13+</span>
+              <strong>macOS Desktop Installer (.dmg)</strong>
+              <span className="appleSpreadBadge">{DOWNLOAD_CONFIG.version}</span>
             </div>
-            <p style={{ margin: 0, fontSize: '0.84rem', lineHeight: 1.55 }}>
-              One installer includes Wisp Desktop along with InSync Docs, Wisp OmniGlass, and
-              Graph Wisp — ready to run locally on your Mac.
+            <p style={{ margin: 0, fontSize: '0.88rem', color: 'var(--apple-text-secondary)', lineHeight: 1.55 }}>
+              One download installs Wisp Desktop with InSync Docs, Wisp OmniGlass, and Graph Wisp on
+              your Mac.
             </p>
 
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 4 }}>
               <a
                 href={DOWNLOAD_CONFIG.dmgUrl}
                 download={DOWNLOAD_CONFIG.fileName}
-                className="uiButton uiButton--primary uiButton--md"
+                className="appleBtn appleBtn--primary"
                 onClick={() => setStartedDownload(true)}
                 style={{ flex: '1 1 220px' }}
               >
@@ -86,7 +87,7 @@ export function DownloadModal({ open, onClose }: Props) {
                 href={DOWNLOAD_CONFIG.repoUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="uiButton uiButton--ghost uiButton--md"
+                className="appleBtn appleBtn--secondary"
               >
                 <ExternalLink size={15} />
                 Release Notes
@@ -94,14 +95,8 @@ export function DownloadModal({ open, onClose }: Props) {
             </div>
 
             {startedDownload && (
-              <div
-                style={{
-                  fontSize: '0.78rem',
-                  color: 'var(--color-success)',
-                  fontFamily: 'var(--font-mono)',
-                }}
-              >
-                Download started ({DOWNLOAD_CONFIG.fileName}). Open the file and drag Wisp into Applications.
+              <div style={{ fontSize: '0.8rem', color: '#0d9488', fontWeight: 500 }}>
+                Download started ({DOWNLOAD_CONFIG.fileName}). Open the DMG and drag Wisp into Applications.
               </div>
             )}
           </div>
@@ -111,30 +106,29 @@ export function DownloadModal({ open, onClose }: Props) {
               display: 'flex',
               alignItems: 'flex-start',
               gap: 10,
-              fontSize: '0.8rem',
+              fontSize: '0.84rem',
               lineHeight: 1.55,
-              color: 'var(--wisp-text-secondary)',
+              color: 'var(--apple-text-secondary)',
             }}
           >
-            <ShieldCheck size={16} style={{ flexShrink: 0, marginTop: 2, color: 'var(--color-success)' }} />
+            <ShieldCheck size={17} style={{ flexShrink: 0, marginTop: 2, color: '#0071e3' }} />
             <div>
-              <strong style={{ color: 'var(--wisp-text)' }}>First time opening on Mac:</strong>{' '}
+              <strong style={{ color: 'var(--apple-text)' }}>First time opening on Mac:</strong>{' '}
               Right-click <strong>Wisp Suite</strong> in Applications and choose{' '}
               <strong>Open</strong>, then allow <strong>Screen Recording</strong> and{' '}
-              <strong>Microphone</strong> access when prompted so screenshots and voice input work.
+              <strong>Microphone</strong> access when prompted.
             </div>
           </div>
 
-          <details className="downloadOptionCard" style={{ gap: 8 }}>
+          <details className="appleDownloadCard">
             <summary
               style={{
                 cursor: 'pointer',
                 display: 'flex',
                 alignItems: 'center',
                 gap: 8,
-                fontSize: '0.84rem',
+                fontSize: '0.86rem',
                 fontWeight: 600,
-                color: 'var(--wisp-text)',
               }}
             >
               <Terminal size={14} />
@@ -144,7 +138,7 @@ export function DownloadModal({ open, onClose }: Props) {
               <code style={{ whiteSpace: 'nowrap' }}>{BUILD_COMMAND}</code>
               <button
                 type="button"
-                className="uiButton uiButton--ghost uiButton--sm"
+                className="appleBtn appleBtn--secondary appleBtn--sm"
                 onClick={handleCopy}
                 aria-label="Copy build command"
               >

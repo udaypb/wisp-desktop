@@ -1,6 +1,15 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
+import {
+  buildBloomDirectoryIndex,
+  chunkDocumentContent,
+  induceDynamicCategories,
+  type BloomDirectoryIndex,
+  type CategoryInductionDocInput,
+  type DocumentChunkRecord,
+  type DynamicCategorySummary,
+} from './graphWispBloom.js'
 
 export type GraphSourceType = 'local_folder' | 'local_files' | 'workspace' | 'mixed'
 
@@ -8,6 +17,8 @@ export type GraphNodeType =
   | 'folder'
   | 'document'
   | 'section'
+  | 'chunk'
+  | 'category'
   | 'concept'
   | 'entity'
   | 'tag'
@@ -17,6 +28,9 @@ export type GraphNodeType =
 
 export type GraphEdgeType =
   | 'CONTAINS'
+  | 'NEXT_CHUNK'
+  | 'CATEGORIZED_AS'
+  | 'RELATED_CATEGORY'
   | 'MENTIONS'
   | 'LINKS_TO'
   | 'CO_OCCURS_WITH'
@@ -79,6 +93,8 @@ export interface GraphSummary {
   folderCount: number
   nodeCount: number
   edgeCount: number
+  categoryCount?: number
+  chunkCount?: number
   topConcepts: Array<{ id: string; label: string; score: number; documentCount: number }>
   bridgeConcepts: Array<{ id: string; label: string; documentCount: number }>
 }
@@ -96,10 +112,23 @@ export interface KnowledgeGraph {
   createdAt: string
   updatedAt: string
   buildDurationMs?: number
+  chunkCount?: number
   summary: GraphSummary
   nodes: GraphNode[]
   edges: GraphEdge[]
   clusters: GraphCluster[]
+  categories?: DynamicCategorySummary[]
+}
+
+export type GraphBuildArtifacts = {
+  chunks: DocumentChunkRecord[]
+  bloomIndex: BloomDirectoryIndex
+}
+
+const GRAPH_BUILD_ARTIFACTS = new WeakMap<KnowledgeGraph, GraphBuildArtifacts>()
+
+export function getGraphBuildArtifacts(graph: KnowledgeGraph): GraphBuildArtifacts | undefined {
+  return GRAPH_BUILD_ARTIFACTS.get(graph)
 }
 
 export interface GraphIndexItem {
@@ -615,7 +644,14 @@ function parseInlineYamlList(raw: string): string[] {
 
 function parseFrontmatter(lines: string[]) {
   if (lines.length < 3 || lines[0]?.trim() !== '---') {
-    return { bodyStartLine: 0, tags: [] as string[], related: [] as string[], title: undefined as string | undefined, author: undefined as string | undefined }
+    return {
+      bodyStartLine: 0,
+      tags: [] as string[],
+      categories: [] as string[],
+      related: [] as string[],
+      title: undefined as string | undefined,
+      author: undefined as string | undefined,
+    }
   }
   let endIdx = -1
   const maxScan = Math.min(lines.length, 100)
@@ -626,21 +662,26 @@ function parseFrontmatter(lines: string[]) {
     }
   }
   if (endIdx === -1) {
-    return { bodyStartLine: 0, tags: [], related: [], title: undefined, author: undefined }
+    return { bodyStartLine: 0, tags: [], categories: [], related: [], title: undefined, author: undefined }
   }
 
   let title: string | undefined
   let author: string | undefined
   const tags: string[] = []
+  const categories: string[] = []
   const related: string[] = []
-  let activeList: 'tags' | 'related' | null = null
+  let activeList: 'tags' | 'categories' | 'related' | null = null
 
   for (let i = 1; i < endIdx; i++) {
     const trimmed = lines[i]?.trim() ?? ''
     if (!trimmed || trimmed.startsWith('#')) continue
     if (activeList && trimmed.startsWith('- ')) {
       const val = trimmed.slice(2).trim().replace(/^['"]|['"]$/g, '')
-      if (val) (activeList === 'tags' ? tags : related).push(val)
+      if (val) {
+        if (activeList === 'tags') tags.push(val)
+        else if (activeList === 'categories') categories.push(val)
+        else related.push(val)
+      }
       continue
     }
     const colonIdx = trimmed.indexOf(':')
@@ -664,6 +705,13 @@ function parseFrontmatter(lines: string[]) {
       } else {
         activeList = 'tags'
       }
+    } else if (key === 'category' || key === 'categories' || key === 'domain' || key === 'topic' || key === 'area') {
+      if (rawVal) {
+        categories.push(...parseInlineYamlList(rawVal))
+        activeList = null
+      } else {
+        activeList = 'categories'
+      }
     } else if (key === 'related') {
       if (rawVal) {
         related.push(...parseInlineYamlList(rawVal))
@@ -676,7 +724,7 @@ function parseFrontmatter(lines: string[]) {
     }
   }
 
-  return { bodyStartLine: endIdx + 1, tags, related, title, author }
+  return { bodyStartLine: endIdx + 1, tags, categories, related, title, author }
 }
 
 function findFirstH1(lines: string[], startIdx: number): string | undefined {
@@ -987,6 +1035,7 @@ export function buildKnowledgeGraph(buildInput: {
       lines,
       bodyStartLine: fm.bodyStartLine,
       frontmatterTags: fm.tags,
+      frontmatterCategories: fm.categories,
       frontmatterAuthor: fm.author,
       frontmatterRelated: fm.related,
     }
@@ -1905,7 +1954,170 @@ export function buildKnowledgeGraph(buildInput: {
     }
   }
 
-  return finalizeGraphObject({
+  // 8. Chunking & Dynamic On-the-Fly Categories (domain-agnostic) + Bloom Index
+  const allChunks: DocumentChunkRecord[] = []
+  const chunksById = new Map<string, DocumentChunkRecord>()
+  const docToChunkIds = new Map<string, string[]>()
+  const docToConceptIds = new Map<string, string[]>()
+
+  for (const doc of docs) {
+    const docChunks = chunkDocumentContent({
+      documentId: doc.documentId,
+      documentPath: doc.path,
+      documentTitle: doc.title,
+      content: doc.content,
+    })
+    docToChunkIds.set(doc.documentId, docChunks.map((c) => c.id))
+    for (const ch of docChunks) {
+      allChunks.push(ch)
+      chunksById.set(ch.id, ch)
+    }
+    const cIds: string[] = []
+    const accMap = docCandidates.get(doc.documentId)!
+    for (const key of selectedKeysOrdered) {
+      if (accMap.has(key)) {
+        const nid = selectedNodeIdByKey.get(key)
+        if (nid) cIds.push(nid)
+      }
+    }
+    docToConceptIds.set(doc.documentId, cIds)
+  }
+
+  const catInputs: CategoryInductionDocInput[] = docs.map((doc) => {
+    const accMap = docCandidates.get(doc.documentId)!
+    const termWeights: Record<string, number> = {}
+    const termDisplay: Record<string, string> = {}
+    for (const [k, acc] of accMap.entries()) {
+      const score = globalTerms.get(k)?.docScores[doc.documentId] ?? acc.count
+      termWeights[k] = score
+      termDisplay[k] = chooseBestDisplayForm(acc.displayCounts, k)
+    }
+    const dirSegments = doc.dirPath.split('/').filter(Boolean)
+    return {
+      documentId: doc.documentId,
+      nodeId: doc.nodeId,
+      path: doc.path,
+      title: doc.title,
+      explicitCategories: doc.frontmatterCategories,
+      folderSegment: dirSegments[dirSegments.length - 1],
+      termWeights,
+      termDisplay,
+      chunkIds: docToChunkIds.get(doc.documentId) ?? [],
+    }
+  })
+
+  const { categories, docCategoryIds } = induceDynamicCategories({
+    docs: catInputs,
+    conceptNodes: selectedKeysOrdered
+      .map((k) => nodeMap.get(selectedNodeIdByKey.get(k) ?? ''))
+      .filter((n): n is GraphNode => Boolean(n))
+      .map((n) => ({ id: n.id, label: n.label, canonicalKey: n.canonicalKey, weight: n.weight })),
+    docToConceptIds,
+    chunksById,
+  })
+
+  // Emit dynamic category nodes & CATEGORIZED_AS / RELATED_CATEGORY edges
+  for (const cat of categories) {
+    const catDocSet = new Set(cat.docIds)
+    const sampleEv: EvidenceAnchor[] = []
+    for (const doc of docs) {
+      if (!catDocSet.has(doc.documentId)) continue
+      const dNode = nodeMap.get(doc.nodeId)
+      if (dNode?.evidence[0]) sampleEv.push(dNode.evidence[0])
+      if (sampleEv.length >= MAX_NODE_EVIDENCE) break
+    }
+    upsertNode({
+      id: cat.id,
+      label: cat.label,
+      canonicalKey: cat.slug,
+      type: 'category',
+      weight: round4(Math.min(1, 0.58 + cat.docIds.length * 0.04)),
+      degree: 0,
+      clusterId: undefined,
+      metadata: {
+        slug: cat.slug,
+        source: cat.source,
+        documentCount: cat.docIds.length,
+        chunkCount: cat.chunkIds.length,
+        topTerms: cat.topTerms,
+        coherenceScore: cat.coherenceScore,
+      },
+      evidence: sampleEv,
+    })
+
+    for (const did of cat.docIds) {
+      const doc = docs.find((d) => d.documentId === did)
+      if (!doc) continue
+      const dNode = nodeMap.get(doc.nodeId)
+      const catNames = docCategoryIds.get(did) ?? []
+      if (dNode) {
+        dNode.metadata = {
+          ...(dNode.metadata ?? {}),
+          categoryIds: catNames,
+          chunkCount: (docToChunkIds.get(did) ?? []).length,
+        }
+      }
+      // Keep CATEGORIZED_AS lower weight (0.55) than LINKS_TO/IMPORTS (0.9-0.95) so direct code/doc shortest paths win
+      upsertEdge(doc.nodeId, cat.id, 'CATEGORIZED_AS', 0.55, dNode?.evidence[0], cat.source)
+    }
+
+    for (const peerCatId of cat.relatedCategoryIds) {
+      if (cat.id < peerCatId) {
+        upsertEdge(cat.id, peerCatId, 'RELATED_CATEGORY', 0.48, undefined, 'related topic')
+      }
+    }
+  }
+
+  // Emit explicit chunk nodes into graph.nodes when bounded (<= 320 chunks);
+  // larger corpora (up to 100k–200k docs) keep all chunks in sharded chunks/ + BloomDirectoryIndex.
+  const INLINE_CHUNK_NODE_LIMIT = 320
+  if (allChunks.length <= INLINE_CHUNK_NODE_LIMIT) {
+    for (const ch of allChunks) {
+      const docNodeId = `doc:${ch.documentId}`
+      const chEv: EvidenceAnchor = {
+        documentId: ch.documentId,
+        documentPath: ch.documentPath,
+        documentTitle: ch.documentTitle,
+        excerpt: makeExcerpt(ch.summary || ch.text),
+        lineStart: ch.lineStart,
+        lineEnd: ch.lineEnd,
+        ...(ch.sectionHeading ? { sectionHeading: ch.sectionHeading } : {}),
+        provenance: 'deterministic',
+        confidence: 1,
+      }
+      upsertNode({
+        id: ch.id,
+        label: `${ch.documentTitle} · §${ch.chunkIndex + 1}`,
+        canonicalKey: ch.id,
+        type: 'chunk',
+        weight: round4(Math.min(0.75, 0.4 + ch.tokenCount / 1000)),
+        degree: 0,
+        metadata: {
+          documentId: ch.documentId,
+          path: ch.documentPath,
+          chunkIndex: ch.chunkIndex,
+          lineStart: ch.lineStart,
+          lineEnd: ch.lineEnd,
+          tokenCount: ch.tokenCount,
+          keyTerms: ch.keyTerms,
+          categoryIds: ch.categoryIds,
+        },
+        evidence: [chEv],
+      })
+      upsertEdge(docNodeId, ch.id, 'CONTAINS', 0.85, chEv, `chunk ${ch.chunkIndex + 1}`)
+      if (ch.nextChunkId && chunksById.has(ch.nextChunkId)) {
+        upsertEdge(ch.id, ch.nextChunkId, 'NEXT_CHUNK', 0.65, chEv, 'next')
+      }
+    }
+  }
+
+  const bloomIndex = buildBloomDirectoryIndex({
+    graphId,
+    categories,
+    chunks: allChunks,
+  })
+
+  const built = finalizeGraphObject({
     version: '1.0',
     graphId,
     workspaceId,
@@ -1918,6 +2130,8 @@ export function buildKnowledgeGraph(buildInput: {
     createdAt: nowIso,
     updatedAt: nowIso,
     buildDurationMs: Date.now() - startedAt,
+    chunkCount: allChunks.length,
+    categories,
     nodes: Array.from(nodeMap.values()),
     edges: Array.from(edgeMap.values()),
     topConceptsInput: selectedKeysOrdered
@@ -1929,6 +2143,8 @@ export function buildKnowledgeGraph(buildInput: {
       })
       .filter((x): x is { id: string; label: string; score: number; documentCount: number } => Boolean(x)),
   })
+  GRAPH_BUILD_ARTIFACTS.set(built, { chunks: allChunks, bloomIndex })
+  return built
 }
 
 function finalizeGraphObject(params: {
@@ -1944,6 +2160,8 @@ function finalizeGraphObject(params: {
   createdAt: string
   updatedAt: string
   buildDurationMs?: number
+  chunkCount?: number
+  categories?: DynamicCategorySummary[]
   nodes: GraphNode[]
   edges: GraphEdge[]
   topConceptsInput?: Array<{ id: string; label: string; score: number; documentCount: number }>
@@ -1964,11 +2182,13 @@ function finalizeGraphObject(params: {
 
   const nodes = Array.from(nodeMap.values()).sort((a, b) => a.id.localeCompare(b.id))
 
-  // Clusters via connected components (ignoring top-level folder->doc containment so clusters reflect semantic topics)
+  // Clusters via connected components (ignoring folder containment and category taxonomy edges
+  // so structural clusters and emergent categories stay distinct rather than collapsing).
   const adjacency = new Map<string, Set<string>>()
   for (const n of nodes) adjacency.set(n.id, new Set())
   for (const e of edges) {
     if (e.type === 'CONTAINS' && e.source.startsWith('folder:')) continue
+    if (e.type === 'CATEGORIZED_AS' || e.type === 'RELATED_CATEGORY') continue
     adjacency.get(e.source)?.add(e.target)
     adjacency.get(e.target)?.add(e.source)
   }
@@ -1976,7 +2196,7 @@ function finalizeGraphObject(params: {
   const visited = new Set<string>()
   const rawComponents: string[][] = []
   for (const n of nodes) {
-    if (n.type === 'folder' || visited.has(n.id)) continue
+    if (n.type === 'folder' || n.type === 'category' || visited.has(n.id)) continue
     const comp: string[] = []
     const queue = [n.id]
     visited.add(n.id)
@@ -2068,6 +2288,9 @@ function finalizeGraphObject(params: {
     .sort((a, b) => b.documentCount - a.documentCount || a.id.localeCompare(b.id))
     .slice(0, 15)
 
+  const categoryNodesCount = nodes.filter((n) => n.type === 'category').length
+  const chunkCount = params.chunkCount ?? nodes.filter((n) => n.type === 'chunk').length
+
   return {
     version: params.version,
     graphId: params.graphId,
@@ -2081,17 +2304,21 @@ function finalizeGraphObject(params: {
     createdAt: params.createdAt,
     updatedAt: params.updatedAt,
     ...(params.buildDurationMs !== undefined ? { buildDurationMs: params.buildDurationMs } : {}),
+    ...(chunkCount > 0 ? { chunkCount } : {}),
     summary: {
       documentCount: nodes.filter((n) => n.type === 'document').length,
       folderCount: nodes.filter((n) => n.type === 'folder').length,
       nodeCount: nodes.length,
       edgeCount: edges.length,
+      ...(categoryNodesCount > 0 ? { categoryCount: categoryNodesCount } : {}),
+      ...(chunkCount > 0 ? { chunkCount } : {}),
       topConcepts,
       bridgeConcepts,
     },
     nodes,
     edges,
     clusters,
+    ...(params.categories?.length ? { categories: params.categories } : {}),
   }
 }
 
@@ -2163,7 +2390,7 @@ export function applyCurationOverlay(graph: KnowledgeGraph, overlay: GraphCurati
     }
   }
 
-  return finalizeGraphObject({
+  const overlaid = finalizeGraphObject({
     version: graph.version,
     graphId: graph.graphId,
     workspaceId: graph.workspaceId,
@@ -2176,9 +2403,14 @@ export function applyCurationOverlay(graph: KnowledgeGraph, overlay: GraphCurati
     createdAt: graph.createdAt,
     updatedAt: graph.updatedAt,
     buildDurationMs: graph.buildDurationMs,
+    chunkCount: graph.chunkCount,
+    categories: graph.categories,
     nodes: Array.from(mergedNodes.values()),
     edges: Array.from(mergedEdges.values()),
   })
+  const artifacts = GRAPH_BUILD_ARTIFACTS.get(graph)
+  if (artifacts) GRAPH_BUILD_ARTIFACTS.set(overlaid, artifacts)
+  return overlaid
 }
 
 function scoreNodeForQuery(node: GraphNode, queryLower: string, tokens: string[]): number {

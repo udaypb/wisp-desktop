@@ -7,6 +7,8 @@ import { getPersistedDemoSessionToken, savePersistedDemoSessionToken, startInsyn
 import { store } from './store.js'
 import { isWispCheckInstalled } from './wispCheckApp.js'
 import { handleWispCheckAddonRequest } from './wispCheckAddon.js'
+import { handleGraphWispAddonRequest } from './graphWispInsyncAddon.js'
+import { handleOfficeAddonRequest } from './officeAddon.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -127,39 +129,166 @@ function resolveInsyncDir(): string {
   return candidates.find((p) => fs.existsSync(p)) ?? candidates[0]
 }
 
+const INSYNC_HTML_CSP = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob: https: http:",
+  "font-src 'self' data: https:",
+  "connect-src 'self' ws://127.0.0.1:4001 ws://localhost:4001 http://127.0.0.1:4000 http://localhost:4000 http://127.0.0.1:4001 http://localhost:4001 http://127.0.0.1:4002 http://localhost:4002 https:",
+  "frame-src 'self' blob:",
+  "worker-src 'self' blob:",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "frame-ancestors 'none'",
+  "form-action 'self'",
+].join('; ')
+
+function isAllowedLoopbackHost(hostHeader: string | undefined, expectedPort: number | null): boolean {
+  if (typeof hostHeader !== 'string') return false
+  const trimmed = hostHeader.trim().toLowerCase()
+  const match = /^(127\.0\.0\.1|localhost):(\d{1,5})$/.exec(trimmed)
+  if (!match) return false
+  const port = Number(match[2])
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return false
+  if (expectedPort !== null) {
+    return port === expectedPort
+  }
+  return true
+}
+
+function isAllowedLoopbackOrigin(
+  originHeader: string | undefined,
+  hostHeader: string | undefined,
+  expectedPort: number | null,
+): boolean {
+  if (typeof originHeader !== 'string' || !originHeader) return false
+  let parsed: URL
+  try {
+    parsed = new URL(originHeader)
+  } catch {
+    return false
+  }
+  if (parsed.protocol !== 'http:') return false
+  const hostname = parsed.hostname.toLowerCase()
+  if (hostname !== '127.0.0.1' && hostname !== 'localhost') return false
+  const originPort = Number(parsed.port)
+  if (!Number.isInteger(originPort) || originPort < 1 || originPort > 65535) return false
+  if (expectedPort !== null) {
+    return originPort === expectedPort
+  }
+  if (typeof hostHeader === 'string') {
+    const hostMatch = /^(?:127\.0\.0\.1|localhost):(\d{1,5})$/i.exec(hostHeader.trim())
+    if (hostMatch) return originPort === Number(hostMatch[1])
+  }
+  return true
+}
+
 function resolveFilePath(rootDir: string, urlPath: string): string | null {
-  const cleanPath = decodeURIComponent(urlPath.split('?')[0] || '/')
+  let cleanPath: string
+  try {
+    cleanPath = decodeURIComponent(urlPath.split('?')[0] || '/')
+  } catch {
+    return null
+  }
+  if (cleanPath.includes('\0')) return null
+
   const normalized = path.posix.normalize(cleanPath)
   const rel = normalized.replace(/^\/+/, '')
-  const candidate = path.join(rootDir, rel)
+  const rootResolved = path.resolve(rootDir)
+  const resolved = path.resolve(rootResolved, rel)
 
-  if (!candidate.startsWith(rootDir)) return null
-
-  if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
-    return candidate
+  if (resolved !== rootResolved && !resolved.startsWith(rootResolved + path.sep)) {
+    return null
   }
 
-  const indexCandidate = path.join(candidate, 'index.html')
+  if (fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
+    return resolved
+  }
+
+  const indexCandidate = path.join(resolved, 'index.html')
   if (fs.existsSync(indexCandidate) && fs.statSync(indexCandidate).isFile()) {
     return indexCandidate
   }
 
-  const htmlCandidate = `${candidate}.html`
+  const htmlCandidate = `${resolved}.html`
   if (fs.existsSync(htmlCandidate) && fs.statSync(htmlCandidate).isFile()) {
     return htmlCandidate
   }
 
-  const fallback404 = path.join(rootDir, '404.html')
+  const fallback404 = path.join(rootResolved, '404.html')
   if (fs.existsSync(fallback404)) return fallback404
-  const rootIndex = path.join(rootDir, 'index.html')
+  const rootIndex = path.join(rootResolved, 'index.html')
   return fs.existsSync(rootIndex) ? rootIndex : null
 }
 
 export function handleInsyncHttpRequest(req: http.IncomingMessage, res: http.ServerResponse): void {
+  if (!isAllowedLoopbackHost(req.headers.host, serverPort)) {
+    res.writeHead(403, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'X-Content-Type-Options': 'nosniff',
+    })
+    res.end(JSON.stringify({ error: 'forbidden_host' }))
+    return
+  }
+
   const rootDir = resolveInsyncDir()
   const reqUrl = req.url || '/'
+  const urlPath = reqUrl.split('?')[0] || '/'
 
-  if (reqUrl.startsWith('/_wispcheck/')) {
+  if (urlPath === '/_office' || urlPath.startsWith('/_office/')) {
+    void handleOfficeAddonRequest(req, res, { webPort: serverPort }).catch((err: unknown) => {
+      if (!res.headersSent) {
+        res.writeHead(500, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'X-Content-Type-Options': 'nosniff',
+        })
+        res.end(JSON.stringify({ error: err instanceof Error ? err.message : 'office_addon_error' }))
+      }
+    })
+    return
+  }
+
+  if (urlPath.startsWith('/_graphwisp/')) {
+    const method = (req.method || 'GET').toUpperCase()
+    if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+      const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin : undefined
+      if (!isAllowedLoopbackOrigin(originHeader, req.headers.host, serverPort)) {
+        res.writeHead(403, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'X-Content-Type-Options': 'nosniff',
+        })
+        res.end(JSON.stringify({ error: 'forbidden_origin' }))
+        return
+      }
+    }
+    if (store.get('installedApps')?.['graph-wisp'] === false) {
+      res.writeHead(404, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ error: 'graphwisp_addon_disabled' }))
+      return
+    }
+    void handleGraphWispAddonRequest(req, res).catch((err) => {
+      if (!res.headersSent) {
+        res.writeHead(500, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: err instanceof Error ? err.message : 'graphwisp_error' }))
+      }
+    })
+    return
+  }
+
+  if (urlPath.startsWith('/_wispcheck/')) {
+    const method = (req.method || 'GET').toUpperCase()
+    if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+      const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin : undefined
+      if (!isAllowedLoopbackOrigin(originHeader, req.headers.host, serverPort)) {
+        res.writeHead(403, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'X-Content-Type-Options': 'nosniff',
+        })
+        res.end(JSON.stringify({ error: 'forbidden_origin' }))
+        return
+      }
+    }
     if (!isWispCheckInstalled() || store.get('wispCheckInsyncAddon') === false) {
       res.writeHead(404, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify({ error: 'wispcheck_addon_disabled' }))
@@ -208,18 +337,28 @@ export function handleInsyncHttpRequest(req: http.IncomingMessage, res: http.Ser
   const ext = path.extname(filePath).toLowerCase()
   const contentType = MIME_TYPES[ext] || 'application/octet-stream'
   const addonEnabled = isWispCheckInstalled() && store.get('wispCheckInsyncAddon') !== false
+  const graphWispAddonEnabled = store.get('installedApps')?.['graph-wisp'] !== false
 
-  if (ext === '.html' && (cachedDemoToken || addonEnabled)) {
+  if (ext === '.html') {
     const html = fs.readFileSync(filePath, 'utf-8')
     const seedScript = cachedDemoToken
       ? `<script>(function(){try{if(localStorage.getItem('insync_demo_session_token')!==${JSON.stringify(cachedDemoToken)}||localStorage.getItem('insync_auth_mode')!=='demo'){localStorage.setItem('insync_auth_mode','demo');localStorage.setItem('insync_demo_session_token',${JSON.stringify(cachedDemoToken)});}}catch(e){}})();</script>`
       : ''
     const addonScript = addonEnabled ? '<script src="/_wispcheck/addon.js" defer></script>' : ''
-    const headTags = `${seedScript}${addonScript}`
+    const graphWispScript = graphWispAddonEnabled ? '<script src="/_graphwisp/addon.js" defer></script>' : ''
+    const officeScript = '<script src="/_office/addon.js" defer></script>'
+    const headTags = `${seedScript}${addonScript}${graphWispScript}${officeScript}`
     const injected = html.includes('<head>')
       ? html.replace('<head>', `<head>${headTags}`)
       : `${headTags}${html}`
-    res.writeHead(200, { 'Content-Type': contentType, 'Cache-Control': 'no-cache' })
+    res.writeHead(200, {
+      'Content-Type': contentType,
+      'Cache-Control': 'no-cache',
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'same-origin',
+      'Cross-Origin-Opener-Policy': 'same-origin',
+      'Content-Security-Policy': INSYNC_HTML_CSP,
+    })
     res.end(injected)
     return
   }
@@ -234,6 +373,7 @@ export function handleInsyncHttpRequest(req: http.IncomingMessage, res: http.Ser
   res.writeHead(200, {
     'Content-Type': cached.contentType,
     'Cache-Control': cached.immutable ? 'public, max-age=31536000, immutable' : 'public, max-age=3600',
+    'X-Content-Type-Options': 'nosniff',
   })
   res.end(cached.body)
 }
@@ -338,6 +478,7 @@ export async function launchInsyncWindow(
       partition: 'persist:insync-desktop',
       nodeIntegration: false,
       contextIsolation: true,
+      sandbox: true,
       backgroundThrottling: false,
     },
   })
@@ -345,11 +486,28 @@ export async function launchInsyncWindow(
   insyncWindow = win
 
   win.webContents.setWindowOpenHandler(({ url }) => {
-    // Allow auth popups inside Electron; open external docs/repos in system browser.
-    if (url.includes('auth0.com') || url.includes('insyncdocs.com') || url.startsWith('http://127.0.0.1')) {
+    // Allow auth popups inside Electron; open external http/https docs/repos in system browser.
+    let parsed: URL
+    try {
+      parsed = new URL(url)
+    } catch {
+      return { action: 'deny' }
+    }
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return { action: 'deny' }
+    }
+    const hostname = parsed.hostname.toLowerCase()
+    const isAllowedAuthHost =
+      parsed.protocol === 'https:' &&
+      (hostname === 'auth0.com' ||
+        hostname.endsWith('.auth0.com') ||
+        hostname === 'insyncdocs.com' ||
+        hostname.endsWith('.insyncdocs.com'))
+    const isLocalLoopback = parsed.protocol === 'http:' && hostname === '127.0.0.1'
+    if (isAllowedAuthHost || isLocalLoopback) {
       return { action: 'allow' }
     }
-    void shell.openExternal(url)
+    void shell.openExternal(parsed.toString())
     return { action: 'deny' }
   })
 
